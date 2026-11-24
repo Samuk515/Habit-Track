@@ -4,7 +4,7 @@ Habit Track is a web-based habit tracking system developed as a final year proje
 
 ## About
 
-Habit Track lets users organize habits into categories, break them into subtasks, log daily activity, and automatically track current and longest streaks. Reminders and calendar events are generated from subtask activity, giving users a simple, unified view of their daily progress.
+Habit Track lets users organize habits into categories, break habits into independently logged subtasks, and review target-aware progress. Positive check-ins and bad-habit occurrences are recorded separately so one cannot inflate the other's completion or streak data.
 
 ## Tech Stack
 
@@ -27,19 +27,19 @@ Habit Track lets users organize habits into categories, break them into subtasks
 - Logout with full session and cookie cleanup
 - Session-protected dashboard with habit overview and streak display
 - Category CRUD with pagination and cascading deletes
-- Habit CRUD with measurement types (boolean, count, duration, weight, distance, rating, steps, custom, money, time of day, score, volume, partial), target values, and frequency targets
-- Subtask CRUD with optional flag, reordering, and logging
+- Habit CRUD with measurement types, decimal minimum/maximum targets, optional units, and daily/twice-weekly/weekly goals
+- Subtask CRUD with optional flag, reordering, and independent same-day logging
 - Daily habit logging (dashboard toggle and subtask-level logging with value/unit)
-- Automatic streak calculation (current and longest) on every log change
-- Habit insights dashboard with weekly/monthly completion rates, missed days, streak KPIs, progress charts, and consistency ranking
-- Bad habit progress tracking with value and notes
-- Reminders linked to subtasks (once, daily, weekly) with pause/resume
+- Automatic streak calculation against each habit's target cadence; required subtasks must all be complete
+- Habit insights dashboard with frequency-adjusted weekly/monthly goal completion, goal gaps, and per-habit progress
+- Bad-habit occurrence tracking with value, unit, and notes, separate from positive check-ins
+- Reminders linked to subtasks or standalone (one-time date, daily, or selected weekday) with pause/resume
+- Browser notifications while the Reminders page is open and permission is granted
 - Calendar auto-populated from subtask activity with month grid and activity log
-- Category-based expansion without altering the ER schema
 
 ## Database Design
 
-The system is built on a locked, 9-entity ER diagram:
+The current relational schema includes the following entities:
 
 | Entity | Description |
 |---|---|
@@ -48,13 +48,20 @@ The system is built on a locked, 9-entity ER diagram:
 | CATEGORY | User-defined habit categories |
 | HABIT | Individual habits under a category |
 | SUBTASK | Breakdown items within a habit |
-| HABIT_LOG | Daily completion records |
+| HABIT_LOG | Habit-level and per-subtask completion records |
 | STREAK | Auto-calculated current and longest streak per habit |
-| BAD_HABIT_PROGRESS | Progress tracking for habits marked "bad" |
-| REMINDER | Reminders linked to subtasks |
+| BAD_HABIT_OCCURRENCE | Individual bad-habit events, never counted as completed habits |
+| Bad_Habit_Progress | Legacy import source; migrated rows are removed after copying |
+| REMINDER | User-owned reminders optionally linked to subtasks |
 | CALENDAR_EVENT | Calendar entries auto-generated from subtask activity |
 
-> Future modules (Finance, Health, Goals) will be added as CATEGORY values with their own HABIT/SUBTASK entries — no new entities will be introduced.
+The startup migration preserves existing habit logs and moves existing bad-habit progress into the separate occurrence table. Weekly and twice-weekly dashboard scores are normalized to their target frequency; monthly weekly-frequency goals use a 30-day average.
+
+Numeric habit targets can be configured as minimums or maximums for a successful check-in. Time-of-day targets remain references because the app cannot determine whether earlier or later is better for a particular habit.
+
+For measured habits with subtasks, each logged subtask needs a numeric value so the app can evaluate the combined target accurately.
+
+Reminder notifications currently run in the browser while the Reminders page is open. They are not delivered when the browser or page is closed.
 
 ## Project Structure
 
@@ -126,6 +133,8 @@ Prerequisites: [Docker Desktop](https://docs.docker.com/get-docker/) with Docker
    ```bash
    docker compose up --build
    ```
+
+   On an existing database, the application applies additive/compatible schema migrations at startup. Back up the database before upgrading.
 3. Open the application at <http://localhost:8080>.
 4. Create an account from the **Sign Up** link, or go directly to <http://localhost:8080/modules/auth/register.php>.
 
@@ -207,6 +216,9 @@ docker compose down
 
 # Check the PHP dependency tree
 composer show
+
+# Run focused habit-goal calculations
+php tests/habit-goals.php
 ```
 
 ## Development Roadmap

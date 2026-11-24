@@ -41,6 +41,8 @@ function populateEditDialog(habit) {
             : habit.target_value;
     }
     $('#edit-habit-target-value').val(targetDisplay);
+    $('#edit-habit-target-unit').val(habit.target_unit || '');
+    $('#edit-habit-target-direction').val(habit.target_direction || 'at_least');
     $('#edit-habit-target-type').val(habit.target_type);
     $('#edit-habit-description').val(habit.description || '');
 }

@@ -49,7 +49,9 @@ $ddlStatements = [
         habit_name VARCHAR(100) NOT NULL,
         habit_nature ENUM('good', 'bad') NOT NULL DEFAULT 'good',
         measurement_type ENUM('boolean', 'count', 'duration', 'weight', 'distance', 'rating', 'percentage', 'steps', 'custom', 'money', 'time_of_day', 'score', 'volume', 'partial') NOT NULL DEFAULT 'boolean',
-        target_value INT NULL,
+        target_value DECIMAL(12,3) NULL,
+        target_unit VARCHAR(30) NULL,
+        target_direction ENUM('at_least', 'at_most') NOT NULL DEFAULT 'at_least',
         target_type ENUM('daily', 'twice a week', 'weekly') NOT NULL DEFAULT 'daily',
         description TEXT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -68,15 +70,16 @@ $ddlStatements = [
         log_id INT AUTO_INCREMENT PRIMARY KEY,
         habit_id INT NOT NULL,
         subtask_id INT NULL,
+        subtask_key INT GENERATED ALWAYS AS (IFNULL(subtask_id, 0)) VIRTUAL,
         log_date DATE NOT NULL,
-        value INT NULL,
+        value DECIMAL(12,3) NULL,
         unit VARCHAR(30) NULL,
         status ENUM('done','skipped','partial') NOT NULL DEFAULT 'done',
         notes VARCHAR(255),
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (habit_id) REFERENCES HABIT(habit_id) ON DELETE CASCADE,
         FOREIGN KEY (subtask_id) REFERENCES SUBTASK(subtask_id) ON DELETE SET NULL,
-        UNIQUE KEY unique_habit_per_day (habit_id, log_date)
+        UNIQUE KEY unique_habit_subtask_per_day (habit_id, log_date, subtask_key)
     )",
     "CREATE TABLE IF NOT EXISTS STREAK (
         streak_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -93,12 +96,24 @@ $ddlStatements = [
         notes VARCHAR(255),
         FOREIGN KEY (log_id) REFERENCES HABIT_LOG(log_id) ON DELETE CASCADE
     )",
+    "CREATE TABLE IF NOT EXISTS BAD_HABIT_OCCURRENCE (
+        occurrence_id INT AUTO_INCREMENT PRIMARY KEY,
+        habit_id INT NOT NULL,
+        occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        value DECIMAL(12,3) NULL,
+        unit VARCHAR(30) NULL,
+        notes VARCHAR(255) NULL,
+        legacy_progress_id INT NULL UNIQUE,
+        FOREIGN KEY (habit_id) REFERENCES HABIT(habit_id) ON DELETE CASCADE
+    )",
     "CREATE TABLE IF NOT EXISTS REMINDER (
         reminder_id INT AUTO_INCREMENT PRIMARY KEY,
         user_id INT NOT NULL,
         subtask_id INT NULL,
         label VARCHAR(255) NULL,
         reminder_time TIME NOT NULL,
+        once_date DATE NULL,
+        weekly_day TINYINT UNSIGNED NULL,
         reminder_type ENUM('once', 'daily', 'weekly') NOT NULL DEFAULT 'daily',
         is_active TINYINT(1) NOT NULL DEFAULT 1,
         FOREIGN KEY (user_id) REFERENCES USER(user_id) ON DELETE CASCADE,
@@ -126,6 +141,136 @@ foreach ($ddlStatements as $sql) {
         error_log('DB schema creation failed: ' . mysqli_error($conn) . ' :: ' . $sql);
         die('A system error occurred while initializing the database.');
     }
+}
+
+$targetUnitColumn = mysqli_query($conn, "SHOW COLUMNS FROM HABIT LIKE 'target_unit'");
+if ($targetUnitColumn && mysqli_num_rows($targetUnitColumn) === 0) {
+    $alterResult = mysqli_query($conn, 'ALTER TABLE HABIT ADD COLUMN target_unit VARCHAR(30) NULL AFTER target_value');
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$targetDirectionColumn = mysqli_query($conn, "SHOW COLUMNS FROM HABIT LIKE 'target_direction'");
+if ($targetDirectionColumn === false) {
+    error_log('DB schema check failed: ' . mysqli_error($conn));
+    die('A system error occurred while checking the database schema.');
+}
+if (mysqli_num_rows($targetDirectionColumn) === 0) {
+    $alterResult = mysqli_query(
+        $conn,
+        "ALTER TABLE HABIT ADD COLUMN target_direction ENUM('at_least', 'at_most') NOT NULL DEFAULT 'at_least' AFTER target_unit"
+    );
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$habitTargetValueColumn = mysqli_query($conn, "SHOW COLUMNS FROM HABIT LIKE 'target_value'");
+$habitTargetValueDefinition = $habitTargetValueColumn ? mysqli_fetch_assoc($habitTargetValueColumn) : null;
+if ($habitTargetValueDefinition && stripos($habitTargetValueDefinition['Type'], 'decimal') !== 0) {
+    $alterResult = mysqli_query($conn, 'ALTER TABLE HABIT MODIFY COLUMN target_value DECIMAL(12,3) NULL');
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$habitLogValueColumn = mysqli_query($conn, "SHOW COLUMNS FROM HABIT_LOG LIKE 'value'");
+$habitLogValueDefinition = $habitLogValueColumn ? mysqli_fetch_assoc($habitLogValueColumn) : null;
+if ($habitLogValueDefinition && stripos($habitLogValueDefinition['Type'], 'decimal') !== 0) {
+    $alterResult = mysqli_query($conn, 'ALTER TABLE HABIT_LOG MODIFY COLUMN value DECIMAL(12,3) NULL');
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$subtaskKeyColumn = mysqli_query($conn, "SHOW COLUMNS FROM HABIT_LOG LIKE 'subtask_key'");
+if ($subtaskKeyColumn && mysqli_num_rows($subtaskKeyColumn) === 0) {
+    $alterResult = mysqli_query(
+        $conn,
+        'ALTER TABLE HABIT_LOG ADD COLUMN subtask_key INT GENERATED ALWAYS AS (IFNULL(subtask_id, 0)) VIRTUAL AFTER subtask_id'
+    );
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$newHabitLogIndex = mysqli_query($conn, "SHOW INDEX FROM HABIT_LOG WHERE Key_name = 'unique_habit_subtask_per_day'");
+if ($newHabitLogIndex && mysqli_num_rows($newHabitLogIndex) === 0) {
+    $alterResult = mysqli_query(
+        $conn,
+        'ALTER TABLE HABIT_LOG ADD UNIQUE KEY unique_habit_subtask_per_day (habit_id, log_date, subtask_key)'
+    );
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$oldHabitLogIndex = mysqli_query($conn, "SHOW INDEX FROM HABIT_LOG WHERE Key_name = 'unique_habit_per_day'");
+if ($oldHabitLogIndex && mysqli_num_rows($oldHabitLogIndex) > 0) {
+    $alterResult = mysqli_query($conn, 'ALTER TABLE HABIT_LOG DROP INDEX unique_habit_per_day');
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$reminderOnceDateColumn = mysqli_query($conn, "SHOW COLUMNS FROM REMINDER LIKE 'once_date'");
+if ($reminderOnceDateColumn && mysqli_num_rows($reminderOnceDateColumn) === 0) {
+    $alterResult = mysqli_query($conn, 'ALTER TABLE REMINDER ADD COLUMN once_date DATE NULL AFTER reminder_time');
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$reminderWeeklyDayColumn = mysqli_query($conn, "SHOW COLUMNS FROM REMINDER LIKE 'weekly_day'");
+if ($reminderWeeklyDayColumn && mysqli_num_rows($reminderWeeklyDayColumn) === 0) {
+    $alterResult = mysqli_query($conn, 'ALTER TABLE REMINDER ADD COLUMN weekly_day TINYINT UNSIGNED NULL AFTER once_date');
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$reminderBackfill = mysqli_query($conn, "UPDATE REMINDER SET once_date = CURDATE() WHERE reminder_type = 'once' AND once_date IS NULL");
+if ($reminderBackfill === false) {
+    error_log('DB schema migration failed: ' . mysqli_error($conn));
+    die('A system error occurred while updating the database.');
+}
+$weeklyReminderBackfill = mysqli_query($conn, "UPDATE REMINDER SET weekly_day = 1 WHERE reminder_type = 'weekly' AND weekly_day IS NULL");
+if ($weeklyReminderBackfill === false) {
+    error_log('DB schema migration failed: ' . mysqli_error($conn));
+    die('A system error occurred while updating the database.');
+}
+
+$legacyProgressMigration = mysqli_query($conn, "INSERT IGNORE INTO BAD_HABIT_OCCURRENCE
+    (habit_id, occurred_at, value, notes, legacy_progress_id)
+    SELECT HABIT_LOG.habit_id, CONCAT(Bad_Habit_Progress.log_date, ' 00:00:00'),
+           Bad_Habit_Progress.value, Bad_Habit_Progress.notes, Bad_Habit_Progress.progress_id
+    FROM Bad_Habit_Progress
+    INNER JOIN HABIT_LOG ON Bad_Habit_Progress.log_id = HABIT_LOG.log_id
+    INNER JOIN HABIT ON HABIT_LOG.habit_id = HABIT.habit_id
+    WHERE HABIT.habit_nature = 'bad'");
+if ($legacyProgressMigration === false) {
+    error_log('DB schema migration failed: ' . mysqli_error($conn));
+    die('A system error occurred while updating the database.');
+}
+
+$legacyProgressCleanup = mysqli_query($conn, 'DELETE FROM Bad_Habit_Progress
+    WHERE progress_id IN (
+        SELECT legacy_progress_id FROM BAD_HABIT_OCCURRENCE
+        WHERE legacy_progress_id IS NOT NULL
+    )');
+if ($legacyProgressCleanup === false) {
+    error_log('DB schema migration failed: ' . mysqli_error($conn));
+    die('A system error occurred while updating the database.');
 }
 
 $calendarDescriptionColumn = mysqli_query($conn, "SHOW COLUMNS FROM CALENDAR_EVENT LIKE 'description'");

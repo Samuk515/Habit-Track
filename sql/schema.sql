@@ -38,7 +38,9 @@ CREATE TABLE HABIT (
   habit_name VARCHAR(100) NOT NULL,
   habit_nature ENUM('good', 'bad') NOT NULL DEFAULT 'good',
   measurement_type ENUM('boolean', 'count', 'duration', 'weight', 'distance', 'rating', 'percentage', 'steps', 'custom', 'money', 'time_of_day', 'score', 'volume', 'partial') NOT NULL DEFAULT 'boolean',
-  target_value INT NULL,
+  target_value DECIMAL(12,3) NULL,
+  target_unit VARCHAR(30) NULL,
+  target_direction ENUM('at_least', 'at_most') NOT NULL DEFAULT 'at_least',
   target_type ENUM('daily', 'twice a week', 'weekly') NOT NULL DEFAULT 'daily',
   description TEXT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -61,15 +63,16 @@ CREATE TABLE HABIT_LOG (
   log_id INT AUTO_INCREMENT PRIMARY KEY,
   habit_id INT NOT NULL,
   subtask_id INT NULL,
+  subtask_key INT GENERATED ALWAYS AS (IFNULL(subtask_id, 0)) VIRTUAL,
   log_date DATE NOT NULL,
-  value INT NULL,
+  value DECIMAL(12,3) NULL,
   unit VARCHAR(30) NULL,
   status ENUM('done','skipped','partial') NOT NULL DEFAULT 'done',
   notes VARCHAR(255),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (habit_id) REFERENCES HABIT(habit_id) ON DELETE CASCADE,
   FOREIGN KEY (subtask_id) REFERENCES SUBTASK(subtask_id) ON DELETE SET NULL,
-  UNIQUE KEY unique_habit_per_day (habit_id, log_date)
+  UNIQUE KEY unique_habit_subtask_per_day (habit_id, log_date, subtask_key)
 );
 
 -- STREAK table (references HABIT table)
@@ -91,6 +94,18 @@ CREATE TABLE Bad_Habit_Progress (
   FOREIGN KEY (log_id) REFERENCES HABIT_LOG(log_id) ON DELETE CASCADE
 );
 
+-- Bad-habit occurrences are events, not successful habit check-ins.
+CREATE TABLE BAD_HABIT_OCCURRENCE (
+  occurrence_id INT AUTO_INCREMENT PRIMARY KEY,
+  habit_id INT NOT NULL,
+  occurred_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  value DECIMAL(12,3) NULL,
+  unit VARCHAR(30) NULL,
+  notes VARCHAR(255) NULL,
+  legacy_progress_id INT NULL UNIQUE,
+  FOREIGN KEY (habit_id) REFERENCES HABIT(habit_id) ON DELETE CASCADE
+);
+
 -- REMINDER table (references USER and optional SUBTASK)
 CREATE TABLE IF NOT EXISTS REMINDER (
     reminder_id INT AUTO_INCREMENT PRIMARY KEY,
@@ -98,6 +113,8 @@ CREATE TABLE IF NOT EXISTS REMINDER (
     subtask_id INT NULL,
     label VARCHAR(255) NULL,
     reminder_time TIME NOT NULL,
+    once_date DATE NULL,
+    weekly_day TINYINT UNSIGNED NULL,
     reminder_type ENUM('once', 'daily', 'weekly') NOT NULL DEFAULT 'daily',
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     FOREIGN KEY (user_id) REFERENCES USER(user_id) ON DELETE CASCADE,

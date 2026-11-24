@@ -1,0 +1,45 @@
+<?php
+declare(strict_types=1);
+
+require __DIR__ . '/../includes/functions.php';
+
+$cases = [
+    ['daily weekly goal', habitGoalForDays('daily', 7), 7.0],
+    ['twice-weekly goal', habitGoalForDays('twice a week', 7), 2.0],
+    ['weekly goal', habitGoalForDays('weekly', 7), 1.0],
+    ['30-day weekly goal', habitGoalForDays('weekly', 30), 30 / 7],
+];
+
+foreach ($cases as [$name, $actual, $expected]) {
+    if (abs($actual - $expected) > 0.000001) {
+        throw new RuntimeException("$name: expected $expected, got $actual");
+    }
+}
+
+if (computeStreak(['2026-11-01', '2026-11-02', '2026-11-04'], 'daily', '2026-11-04') !== [1, 2]) {
+    throw new RuntimeException('Daily streak must reset after a missed day while retaining the longest run.');
+}
+
+if (computeStreak(['2026-11-02', '2026-11-03', '2026-11-09', '2026-11-10'], 'twice a week', '2026-11-11') !== [2, 2]) {
+    throw new RuntimeException('Twice-weekly streaks must require two distinct check-in days per ISO week.');
+}
+
+if (formatDecimalValue(12.5) !== '12.5' || formatDecimalValue(0.0) !== '0') {
+    throw new RuntimeException('Decimal values must display without unnecessary trailing zeroes.');
+}
+
+if (formatMeasurementTarget('time_of_day', 510.0) !== '08:30'
+    || formatMeasurementTarget('duration', 1.5, 'hours') !== '1.5 hours') {
+    throw new RuntimeException('Measurement targets must preserve their display format and units.');
+}
+
+if (measurementTargetReached(5.0, 4.5, 'count')
+    || !measurementTargetReached(5.0, 5.0, 'count')
+    || !measurementTargetReached(8.0, 7.0, 'weight', 'at_most')
+    || measurementTargetReached(8.0, 9.0, 'weight', 'at_most')
+    || !measurementTargetReached(8.0, 7.0, 'time_of_day', 'at_most')
+    || !measurementTargetReached(null, 0.0, 'count')) {
+    throw new RuntimeException('Measured check-ins must follow their configured target direction.');
+}
+
+echo "Habit goal tests passed.\n";

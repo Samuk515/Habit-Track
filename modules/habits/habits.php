@@ -12,28 +12,18 @@ const BOUNDED_TYPES = [
     'percentage' => [0, 100],
 ];
 
-function formatTargetValueForInput(string $measurementType, ?int $targetValue): string
+function formatTargetValueForInput(string $measurementType, ?float $targetValue): string
 {
     if ($targetValue === null) {
         return '';
     }
     if ($measurementType === 'time_of_day') {
-        $hh = intdiv($targetValue, 60);
-        $mm = $targetValue % 60;
+        $minutes = (int) $targetValue;
+        $hh = intdiv($minutes, 60);
+        $mm = $minutes % 60;
         return sprintf('%02d:%02d', $hh, $mm);
     }
-    return (string) $targetValue;
-}
-
-function formatTargetValueForDisplay(string $measurementType, ?int $targetValue): string
-{
-    if ($targetValue === null) {
-        return '—';
-    }
-    if ($measurementType === 'time_of_day') {
-        return formatTargetValueForInput($measurementType, $targetValue);
-    }
-    return (string) $targetValue;
+    return formatDecimalValue($targetValue);
 }
 
 $errors = [];
@@ -62,6 +52,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $habitNature = $_POST['habit_nature'] ?? '';
         $measurementType = $_POST['measurement_type'] ?? '';
         $targetValueRaw = trim($_POST['target_value'] ?? '');
+        $targetUnitRaw = trim($_POST['target_unit'] ?? '');
+        $targetDirection = $_POST['target_direction'] ?? 'at_least';
         $targetType = $_POST['target_type'] ?? '';
         $description = trim($_POST['description'] ?? '');
 
@@ -91,25 +83,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!in_array($targetType, ['daily', 'twice a week', 'weekly'], true)) {
             $errors[] = 'Please select a valid target type.';
         }
+        if (!in_array($targetDirection, ['at_least', 'at_most'], true)) {
+            $errors[] = 'Please select a valid measurement target direction.';
+        }
 
         $targetValue = null;
+        $targetUnit = $targetUnitRaw !== '' ? $targetUnitRaw : null;
+        if ($targetUnit !== null && strlen($targetUnit) > 30) {
+            $errors[] = 'Target unit must be 30 characters or less.';
+        }
         if (in_array($measurementType, NO_TARGET_TYPES, true)) {
             $targetValue = null;
+            $targetUnit = null;
+            $targetDirection = 'at_least';
         } elseif ($measurementType === 'time_of_day') {
+            $targetUnit = null;
+            $targetDirection = 'at_least';
             if ($targetValueRaw !== '') {
                 if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $targetValueRaw)) {
                     $errors[] = 'Please enter a valid time.';
                 } else {
                     [$hh, $mm] = explode(':', $targetValueRaw);
-                    $targetValue = ((int) $hh) * 60 + (int) $mm;
+                    $targetValue = (float) (((int) $hh) * 60 + (int) $mm);
                 }
             }
         } elseif ($targetValueRaw === '') {
             $targetValue = null;
-        } elseif (filter_var($targetValueRaw, FILTER_VALIDATE_INT) === false) {
-            $errors[] = 'Target value must be a whole number.';
+        } elseif (!preg_match('/^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/', $targetValueRaw)
+            || !is_finite((float) $targetValueRaw)) {
+            $errors[] = 'Target value must be a valid number.';
         } else {
-            $targetValue = (int) $targetValueRaw;
+            $targetValue = (float) $targetValueRaw;
+            if ($targetValue > 999999999.999) {
+                $errors[] = 'Target value is too large.';
+            }
             if (isset(BOUNDED_TYPES[$measurementType])) {
                 [$min, $max] = BOUNDED_TYPES[$measurementType];
                 if ($targetValue < $min || $targetValue > $max) {
@@ -124,8 +131,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (empty($errors)) {
                 $categoryId = (int) $categoryId;
 
-                $stmt = mysqli_prepare($conn, 'INSERT INTO HABIT (category_id, habit_name, habit_nature, measurement_type, target_value, target_type, description) VALUES (?, ?, ?, ?, ?, ?, ?)');
-                mysqli_stmt_bind_param($stmt, 'isssiss', $categoryId, $habitName, $habitNature, $measurementType, $targetValue, $targetType, $description);
+                $stmt = mysqli_prepare($conn, 'INSERT INTO HABIT (category_id, habit_name, habit_nature, measurement_type, target_value, target_unit, target_direction, target_type, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+                mysqli_stmt_bind_param($stmt, 'isssdssss', $categoryId, $habitName, $habitNature, $measurementType, $targetValue, $targetUnit, $targetDirection, $targetType, $description);
                 mysqli_stmt_execute($stmt);
                 mysqli_stmt_close($stmt);
 
@@ -146,9 +153,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $categoryId = (int) $categoryId;
 
                 $stmt = mysqli_prepare($conn, 'UPDATE HABIT
-                    SET habit_name = ?, category_id = ?, habit_nature = ?, measurement_type = ?, target_value = ?, target_type = ?, description = ?
+                    SET habit_name = ?, category_id = ?, habit_nature = ?, measurement_type = ?, target_value = ?, target_unit = ?, target_direction = ?, target_type = ?, description = ?
                     WHERE habit_id = ? AND category_id IN (SELECT category_id FROM CATEGORY WHERE user_id = ?)');
-                mysqli_stmt_bind_param($stmt, 'sissisiii', $habitName, $categoryId, $habitNature, $measurementType, $targetValue, $targetType, $description, $habitId, $userId);
+                mysqli_stmt_bind_param($stmt, 'sissdssssii', $habitName, $categoryId, $habitNature, $measurementType, $targetValue, $targetUnit, $targetDirection, $targetType, $description, $habitId, $userId);
                 mysqli_stmt_execute($stmt);
                 $affected = mysqli_stmt_affected_rows($stmt);
                 mysqli_stmt_close($stmt);
@@ -156,6 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($affected === 0) {
                     $errors[] = 'Habit not found.';
                 } else {
+                    calculateAndSaveStreak($conn, $habitId);
                     header('Location: habits.php');
                     exit;
                 }
@@ -170,6 +178,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'nature' => $habitNature,
                     'measurement_type' => $measurementType,
                     'target_value' => $targetValue,
+                    'target_unit' => $targetUnit,
+                    'target_direction' => $targetDirection,
                     'target_type' => $targetType,
                     'description' => $description,
                 ];
@@ -212,8 +222,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'DELETE FROM REMINDER WHERE subtask_id IN (
                         SELECT subtask_id FROM SUBTASK WHERE habit_id = ?
                     )',
-                    'DELETE FROM SUBTASK WHERE habit_id = ?',
                     'DELETE FROM HABIT_LOG WHERE habit_id = ?',
+                    'DELETE FROM SUBTASK WHERE habit_id = ?',
                     'DELETE FROM STREAK WHERE habit_id = ?',
                 ];
 
@@ -290,7 +300,9 @@ $habitsForJs = array_map(function ($h) {
         'category_id' => (int) $h['category_id'],
         'nature' => $h['habit_nature'],
         'measurement_type' => $h['measurement_type'],
-        'target_value' => $h['target_value'] !== null ? (int) $h['target_value'] : null,
+        'target_value' => $h['target_value'] !== null ? (float) $h['target_value'] : null,
+        'target_unit' => $h['target_unit'],
+        'target_direction' => $h['target_direction'],
         'target_type' => $h['target_type'],
         'description' => $h['description'],
     ];
@@ -368,7 +380,14 @@ $habitsForJs = array_map(function ($h) {
               </select>
             </div>
 
-            <div class="field target-value-field"><input type="number" name="target_value" placeholder="Target value"></div>
+            <div class="field target-value-field"><input type="number" name="target_value" step="any" min="0" placeholder="Target value"></div>
+            <div class="field target-unit-field"><input type="text" name="target_unit" maxlength="30" placeholder="Unit (e.g. minutes, kg, km)"></div>
+            <div class="field target-direction-field">
+              <select name="target_direction" class="select-input">
+                <option value="at_least">At least (minimum)</option>
+                <option value="at_most">At most (maximum)</option>
+              </select>
+            </div>
 
             <div class="field">
               <select name="target_type" class="select-input">
@@ -407,7 +426,7 @@ $habitsForJs = array_map(function ($h) {
                 <td><?php echo htmlspecialchars($h['category_name']); ?></td>
                 <td><span class="badge-<?php echo $h['habit_nature']; ?>"><?php echo ucfirst($h['habit_nature']); ?></span></td>
                 <td><?php echo htmlspecialchars($measurementLabels[$h['measurement_type']] ?? $h['measurement_type']); ?></td>
-                <td><?php echo htmlspecialchars(formatTargetValueForDisplay($h['measurement_type'], $h['target_value'] !== null ? (int) $h['target_value'] : null)); ?></td>
+                <td><?php echo $h['target_value'] !== null ? htmlspecialchars(($h['measurement_type'] === 'time_of_day' ? 'Reference: ' : ($h['target_direction'] === 'at_most' ? '≤ ' : '≥ ')) . formatMeasurementTarget($h['measurement_type'], (float) $h['target_value'], $h['target_unit'])) : '—'; ?></td>
                 <td><?php echo ucfirst($h['target_type']); ?></td>
                 <td class="actions-cell">
                   <button type="button" class="btn-edit" onclick="openEditHabitDialog(<?php echo (int) $h['habit_id']; ?>)">Edit</button>
@@ -462,7 +481,14 @@ $habitsForJs = array_map(function ($h) {
             </select>
           </div>
 
-          <div class="field target-value-field"><input type="number" name="target_value" id="edit-habit-target-value" placeholder="Target value"></div>
+          <div class="field target-value-field"><input type="number" name="target_value" id="edit-habit-target-value" step="any" min="0" placeholder="Target value"></div>
+          <div class="field target-unit-field"><input type="text" name="target_unit" id="edit-habit-target-unit" maxlength="30" placeholder="Unit (e.g. minutes, kg, km)"></div>
+          <div class="field target-direction-field">
+            <select name="target_direction" id="edit-habit-target-direction" class="select-input">
+              <option value="at_least">At least (minimum)</option>
+              <option value="at_most">At most (maximum)</option>
+            </select>
+          </div>
 
           <div class="field">
             <select name="target_type" id="edit-habit-target-type" class="select-input">

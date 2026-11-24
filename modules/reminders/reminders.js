@@ -4,6 +4,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // label input appear when "Extra" is chosen in the subtask dropdown.
     const select = document.getElementById('reminder-subtask-select');
     const labelWrapper = document.getElementById('reminder-label-wrapper');
+    const typeSelect = document.querySelector('select[name="reminder_type"]');
+    const onceDateField = document.getElementById('reminder-once-date-field');
+    const onceDateInput = document.getElementById('reminder-once-date');
+    const weeklyDayField = document.getElementById('reminder-weekly-day-field');
+    const weeklyDayInput = document.getElementById('reminder-weekly-day');
 
     function toggleLabelField() {
         if (!select || !labelWrapper) return;
@@ -13,6 +18,25 @@ document.addEventListener('DOMContentLoaded', () => {
     if (select && labelWrapper) {
         select.addEventListener('change', toggleLabelField);
         toggleLabelField();
+    }
+
+    function toggleScheduleFields() {
+        if (!typeSelect) return;
+        const isOnce = typeSelect.value === 'once';
+        const isWeekly = typeSelect.value === 'weekly';
+        if (onceDateField && onceDateInput) {
+            onceDateField.style.display = isOnce ? 'block' : 'none';
+            onceDateInput.required = isOnce;
+        }
+        if (weeklyDayField && weeklyDayInput) {
+            weeklyDayField.style.display = isWeekly ? 'block' : 'none';
+            weeklyDayInput.required = isWeekly;
+        }
+    }
+
+    if (typeSelect) {
+        typeSelect.addEventListener('change', toggleScheduleFields);
+        toggleScheduleFields();
     }
 
     // --- Notifications ---
@@ -31,6 +55,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const notified = new Set();
+    let lastCheckAt = null;
 
     const updateStatus = (msg) => {
         status.textContent = msg;
@@ -81,12 +106,23 @@ document.addEventListener('DOMContentLoaded', () => {
         const currentTime = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
         const today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0')
             + '-' + String(now.getDate()).padStart(2, '0');
+        const previousMinute = new Date(now.getTime() - 60000);
+        const previousTime = String(previousMinute.getHours()).padStart(2, '0') + ':' + String(previousMinute.getMinutes()).padStart(2, '0');
+        const previousDate = previousMinute.getFullYear() + '-' + String(previousMinute.getMonth() + 1).padStart(2, '0')
+            + '-' + String(previousMinute.getDate()).padStart(2, '0');
+        const delayedCheck = lastCheckAt !== null && now.getTime() - lastCheckAt <= 90000
+            && previousDate === today;
 
         reminders.forEach((r) => {
-            if (r.time !== currentTime) return;
+            if (r.time !== currentTime && !(delayedCheck && r.time === previousTime)) return;
 
-            const key = r.type === 'once' ? 'habit-track-reminder-once-' + r.id : r.id + '-' + today;
-            if (r.type === 'once' && localStorage.getItem(key) === '1') return;
+            if (r.type === 'once' && r.date !== today) return;
+            if (r.type === 'weekly' && r.weekday !== ((now.getDay() + 6) % 7) + 1) return;
+
+            const key = r.type === 'once'
+                ? 'habit-track-reminder-once-' + r.id
+                : 'habit-track-reminder-' + r.id + '-' + today;
+            if (localStorage.getItem(key) === '1') return;
             if (notified.has(key)) return;
             notified.add(key);
 
@@ -95,11 +131,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     body: r.time + ' · ' + r.type,
                     icon: '/assets/images/icon.png',
                 });
-                if (r.type === 'once') {
-                    localStorage.setItem(key, '1');
-                }
+                localStorage.setItem(key, '1');
             }
         });
+        lastCheckAt = now.getTime();
     };
 
     checkReminders();

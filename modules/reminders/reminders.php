@@ -14,6 +14,7 @@ $prefRow = mysqli_fetch_assoc($prefResult);
 mysqli_stmt_close($prefStmt);
 $notificationsEnabled = $prefRow ? (bool) $prefRow['notifications_enabled'] : true;
 $errors = [];
+$weekdayNames = [1 => 'Monday', 2 => 'Tuesday', 3 => 'Wednesday', 4 => 'Thursday', 5 => 'Friday', 6 => 'Saturday', 7 => 'Sunday'];
 
 $subtaskOptStmt = mysqli_prepare($conn, 'SELECT SUBTASK.subtask_id, SUBTASK.subtask_name, HABIT.habit_name
     FROM SUBTASK
@@ -35,6 +36,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $label = trim($_POST['label'] ?? '');
         $reminderTime = trim($_POST['reminder_time'] ?? '');
         $reminderType = $_POST['reminder_type'] ?? '';
+        $onceDate = trim($_POST['once_date'] ?? '');
+        $weeklyDayRaw = $_POST['weekly_day'] ?? '';
 
         // "extra" (or empty) means this reminder isn't tied to any
         // subtask — a deliberate, documented relaxation of the
@@ -75,9 +78,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $errors[] = 'Please select a valid reminder type.';
         }
 
+        $onceDateValue = null;
+        if ($reminderType === 'once') {
+            $date = DateTime::createFromFormat('!Y-m-d', $onceDate);
+            if (!$date || $date->format('Y-m-d') !== $onceDate || $onceDate < date('Y-m-d')) {
+                $errors[] = 'Please select a valid date today or later.';
+            } else {
+                $onceDateValue = $onceDate;
+            }
+        }
+
+        $weeklyDay = null;
+        if ($reminderType === 'weekly') {
+            if (filter_var($weeklyDayRaw, FILTER_VALIDATE_INT) === false
+                || (int) $weeklyDayRaw < 1
+                || (int) $weeklyDayRaw > 7) {
+                $errors[] = 'Please select a weekday.';
+            } else {
+                $weeklyDay = (int) $weeklyDayRaw;
+            }
+        }
+
         if (empty($errors)) {
-            $stmt = mysqli_prepare($conn, 'INSERT INTO REMINDER (user_id, subtask_id, label, reminder_time, reminder_type, is_active) VALUES (?, ?, ?, ?, ?, 1)');
-            mysqli_stmt_bind_param($stmt, 'iisss', $userId, $subtaskId, $label, $reminderTime, $reminderType);
+            $stmt = mysqli_prepare($conn, 'INSERT INTO REMINDER (user_id, subtask_id, label, reminder_time, once_date, weekly_day, reminder_type, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, 1)');
+            mysqli_stmt_bind_param($stmt, 'iisssis', $userId, $subtaskId, $label, $reminderTime, $onceDateValue, $weeklyDay, $reminderType);
             mysqli_stmt_execute($stmt);
             mysqli_stmt_close($stmt);
 
@@ -166,6 +190,7 @@ mysqli_stmt_close($reminderStmt);
         <button type="button" id="enable-notifications-btn" class="btn-notify">🔔 Enable notifications</button>
         <span id="notification-status" class="notification-status"></span>
       </div>
+      <p class="notification-status">Keep this page open around the reminder time; browser notifications are not delivered while the app is closed.</p>
 
       <?php foreach ($errors as $err): ?>
         <div class="error-box"><?php echo htmlspecialchars($err); ?></div>
@@ -190,6 +215,22 @@ mysqli_stmt_close($reminderStmt);
           </div>
 
           <div class="field"><input type="time" name="reminder_time" required></div>
+          <div class="field reminder-once-date-field" id="reminder-once-date-field">
+            <label for="reminder-once-date">Date</label>
+            <input type="date" name="once_date" id="reminder-once-date" min="<?php echo date('Y-m-d'); ?>">
+          </div>
+          <div class="field reminder-weekly-day-field" id="reminder-weekly-day-field">
+            <label for="reminder-weekly-day">Weekday</label>
+            <select name="weekly_day" id="reminder-weekly-day" class="select-input">
+              <option value="1">Monday</option>
+              <option value="2">Tuesday</option>
+              <option value="3">Wednesday</option>
+              <option value="4">Thursday</option>
+              <option value="5">Friday</option>
+              <option value="6">Saturday</option>
+              <option value="7">Sunday</option>
+            </select>
+          </div>
           <div class="field">
             <select name="reminder_type" class="select-input" required>
               <option value="daily">Daily</option>
@@ -210,11 +251,16 @@ mysqli_stmt_close($reminderStmt);
             <?php
               $isExtra = $r['subtask_id'] === null;
               $displayLabel = $isExtra ? $r['label'] : ($r['habit_name'] . ' — ' . $r['subtask_name']);
+              $scheduleLabel = match ($r['reminder_type']) {
+                'once' => 'Once · ' . ($r['once_date'] ?? 'date not set'),
+                'weekly' => 'Weekly · ' . ($weekdayNames[(int) $r['weekly_day']] ?? 'Monday'),
+                default => 'Daily',
+              };
             ?>
             <div class="auth-card reminder-row<?php echo $r['is_active'] ? '' : ' reminder-row-inactive'; ?>">
               <div>
                 <div class="reminder-time"><?php echo htmlspecialchars(substr($r['reminder_time'], 0, 5)); ?></div>
-                <div class="reminder-type"><?php echo htmlspecialchars(ucfirst($r['reminder_type'])); ?><?php echo $r['is_active'] ? '' : ' · paused'; ?></div>
+                <div class="reminder-type"><?php echo htmlspecialchars($scheduleLabel); ?><?php echo $r['is_active'] ? '' : ' · paused'; ?></div>
                 <div class="reminder-source">
                   <?php echo htmlspecialchars((string) $displayLabel); ?>
                   <?php if ($isExtra): ?><span class="badge-extra">Extra</span><?php endif; ?>
@@ -252,6 +298,8 @@ mysqli_stmt_close($reminderStmt);
                 'time' => substr($r['reminder_time'], 0, 5),
                 'label' => $isExtraJs ? $r['label'] : ($r['habit_name'] . ' — ' . $r['subtask_name']),
                 'type' => $r['reminder_type'],
+                'date' => $r['once_date'],
+                'weekday' => $r['weekly_day'] !== null ? (int) $r['weekly_day'] : null,
             ];
         }
         echo json_encode($activeRemindersForJs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);

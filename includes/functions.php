@@ -36,6 +36,56 @@ function add_calendar_milestone(mysqli $conn, int $userId, string $eventDate, st
         : ['success' => false, 'error' => 'Could not save milestone.'];
 }
 
+function habitGoalForDays(string $targetType, int $days): float
+{
+    if ($days <= 0) {
+        return 0.0;
+    }
+
+    return match ($targetType) {
+        'twice a week' => $days * 2 / 7,
+        'weekly' => $days / 7,
+        default => (float) $days,
+    };
+}
+
+function formatDecimalValue(float $value): string
+{
+    return rtrim(rtrim(number_format($value, 3, '.', ''), '0'), '.');
+}
+
+function formatMeasurementTarget(string $measurementType, ?float $targetValue, ?string $targetUnit = null): string
+{
+    if ($targetValue === null) {
+        return '—';
+    }
+
+    if ($measurementType === 'time_of_day') {
+        $minutes = (int) $targetValue;
+        $value = sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
+    } else {
+        $value = formatDecimalValue($targetValue);
+    }
+
+    return $value . ($targetUnit ? ' ' . $targetUnit : '');
+}
+
+function measurementTargetReached(
+    ?float $targetValue,
+    float $actualValue,
+    string $measurementType,
+    string $targetDirection = 'at_least'
+): bool
+{
+    if ($targetValue === null || $measurementType === 'time_of_day') {
+        return true;
+    }
+
+    return $targetDirection === 'at_most'
+        ? $actualValue <= $targetValue
+        : $actualValue >= $targetValue;
+}
+
 function computeStreak(array $logDates, string $targetType, string $now = 'today'): array
 {
     $longestStreak = 0;
@@ -127,20 +177,71 @@ function computeStreak(array $logDates, string $targetType, string $now = 'today
 
 function calculateAndSaveStreak(mysqli $conn, int $habitId): void
 {
-    // The streak cadence depends on the habit's target_type — a streak
-    // means different things for daily, twice-a-week, and weekly habits,
-    // so the frequency has to be read before counting anything.
-    $typeStmt = mysqli_prepare($conn, 'SELECT target_type FROM HABIT WHERE habit_id = ?');
+    $typeStmt = mysqli_prepare($conn, 'SELECT target_type, habit_nature FROM HABIT WHERE habit_id = ?');
     mysqli_stmt_bind_param($typeStmt, 'i', $habitId);
     mysqli_stmt_execute($typeStmt);
     $typeResult = mysqli_stmt_get_result($typeStmt);
     $habitRow = mysqli_fetch_assoc($typeResult);
     mysqli_stmt_close($typeStmt);
-    $targetType = $habitRow ? (string) $habitRow['target_type'] : 'daily';
+    if (!$habitRow || $habitRow['habit_nature'] !== 'good') {
+        $deleteStmt = mysqli_prepare($conn, 'DELETE FROM STREAK WHERE habit_id = ?');
+        mysqli_stmt_bind_param($deleteStmt, 'i', $habitId);
+        mysqli_stmt_execute($deleteStmt);
+        mysqli_stmt_close($deleteStmt);
+        return;
+    }
+    $targetType = (string) $habitRow['target_type'];
 
-    $status = 'done';
-    $stmt = mysqli_prepare($conn, 'SELECT DISTINCT log_date FROM HABIT_LOG WHERE habit_id = ? AND status = ? ORDER BY log_date ASC');
-    mysqli_stmt_bind_param($stmt, 'is', $habitId, $status);
+    $stmt = mysqli_prepare($conn, "SELECT DISTINCT parent_log.log_date
+        FROM HABIT_LOG AS parent_log
+        INNER JOIN HABIT AS tracked_habit ON tracked_habit.habit_id = parent_log.habit_id
+        WHERE parent_log.habit_id = ?
+          AND tracked_habit.habit_nature = 'good'
+          AND parent_log.status = 'done'
+          AND (
+            parent_log.subtask_id IS NULL
+            OR (
+              EXISTS (
+                SELECT 1 FROM SUBTASK AS required_subtask
+                WHERE required_subtask.habit_id = parent_log.habit_id
+                  AND required_subtask.is_optional = 0
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM SUBTASK AS required_subtask
+                  WHERE required_subtask.habit_id = parent_log.habit_id
+                    AND required_subtask.is_optional = 0
+                    AND NOT EXISTS (
+                        SELECT 1 FROM HABIT_LOG AS subtask_log
+                        WHERE subtask_log.habit_id = parent_log.habit_id
+                          AND subtask_log.subtask_id = required_subtask.subtask_id
+                          AND subtask_log.log_date = parent_log.log_date
+                          AND subtask_log.status = 'done'
+                    )
+              )
+              AND (
+                  tracked_habit.target_value IS NULL
+                  OR tracked_habit.measurement_type = 'time_of_day'
+                  OR (
+                      SELECT COALESCE(SUM(measured_log.value), 0)
+                      FROM HABIT_LOG AS measured_log
+                      WHERE measured_log.habit_id = parent_log.habit_id
+                        AND measured_log.log_date = parent_log.log_date
+                        AND measured_log.subtask_id IS NOT NULL
+                        AND measured_log.status = 'done'
+                  ) >= tracked_habit.target_value AND tracked_habit.target_direction = 'at_least'
+                  OR (
+                      SELECT COALESCE(SUM(measured_log.value), 0)
+                      FROM HABIT_LOG AS measured_log
+                      WHERE measured_log.habit_id = parent_log.habit_id
+                        AND measured_log.log_date = parent_log.log_date
+                        AND measured_log.subtask_id IS NOT NULL
+                        AND measured_log.status = 'done'
+                  ) <= tracked_habit.target_value AND tracked_habit.target_direction = 'at_most'
+              )
+            )
+          )
+        ORDER BY parent_log.log_date ASC");
+    mysqli_stmt_bind_param($stmt, 'i', $habitId);
     mysqli_stmt_execute($stmt);
     $result = mysqli_stmt_get_result($stmt);
 
@@ -159,7 +260,7 @@ function calculateAndSaveStreak(mysqli $conn, int $habitId): void
         VALUES (?, ?, ?)
         ON DUPLICATE KEY UPDATE
             current_streak = VALUES(current_streak),
-            longest_streak = GREATEST(longest_streak, VALUES(longest_streak))
+            longest_streak = VALUES(longest_streak)
     ');
     mysqli_stmt_bind_param($upsert, 'iii', $habitId, $currentStreak, $longestStreak);
     mysqli_stmt_execute($upsert);

@@ -36,47 +36,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'add') {
         $value = trim($_POST['value'] ?? '');
+        $unit = trim($_POST['unit'] ?? '');
         $notes = trim($_POST['notes'] ?? '');
 
         if ($value === '') {
             $value = null;
-        } elseif (filter_var($value, FILTER_VALIDATE_INT) === false) {
-            $errors[] = 'Value must be a whole number.';
+        } elseif (!preg_match('/^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/', $value)
+            || !is_finite((float) $value)) {
+            $errors[] = 'Value must be a valid number.';
         } else {
-            $value = (int) $value;
+            $value = (float) $value;
+            if ($value < 0 || $value > 999999999.999) {
+                $errors[] = 'Value must be between 0 and 999999999.999.';
+            }
+        }
+
+        if ($unit === '') {
+            $unit = null;
+        } elseif (strlen($unit) > 30) {
+            $errors[] = 'Unit must be 30 characters or less.';
         }
 
         if (strlen($notes) > 255) {
             $errors[] = 'Notes must be 255 characters or less.';
         }
 
-        // Same ordering that fixed the original phantom-row bug:
-        // every validation branch above completes, and only then does
-        // anything touch HABIT_LOG or Bad_Habit_Progress. No write is
-        // reachable on a validation failure.
         if (empty($errors)) {
-            $logStmt = mysqli_prepare($conn, 'SELECT log_id FROM HABIT_LOG WHERE habit_id = ? AND log_date = CURDATE()');
-            mysqli_stmt_bind_param($logStmt, 'i', $habitId);
-            mysqli_stmt_execute($logStmt);
-            $logResult = mysqli_stmt_get_result($logStmt);
-            $todayLog = mysqli_fetch_assoc($logResult);
-            mysqli_stmt_close($logStmt);
-
-            if ($todayLog) {
-                $logId = (int) $todayLog['log_id'];
-            } else {
-                $createLog = mysqli_prepare($conn, "INSERT INTO HABIT_LOG (habit_id, log_date, status) VALUES (?, CURDATE(), 'done')");
-                mysqli_stmt_bind_param($createLog, 'i', $habitId);
-                mysqli_stmt_execute($createLog);
-                mysqli_stmt_close($createLog);
-                // mysqli's equivalent of $pdo->lastInsertId() —
-                // reads the auto-increment id from the connection,
-                // not from the statement.
-                $logId = (int) mysqli_insert_id($conn);
-            }
-
-            $stmt = mysqli_prepare($conn, 'INSERT INTO Bad_Habit_Progress (log_id, log_date, value, notes) VALUES (?, CURDATE(), ?, ?)');
-            mysqli_stmt_bind_param($stmt, 'iis', $logId, $value, $notes);
+            $stmt = mysqli_prepare($conn, 'INSERT INTO BAD_HABIT_OCCURRENCE (habit_id, occurred_at, value, unit, notes) VALUES (?, NOW(), ?, ?, ?)');
+            mysqli_stmt_bind_param($stmt, 'idss', $habitId, $value, $unit, $notes);
             mysqli_stmt_execute($stmt);
             mysqli_stmt_close($stmt);
 
@@ -85,21 +72,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'delete') {
-        $progressId = $_POST['progress_id'] ?? '';
+        $occurrenceId = $_POST['occurrence_id'] ?? '';
 
-        if (filter_var($progressId, FILTER_VALIDATE_INT) === false) {
-            $errors[] = 'Invalid progress entry.';
+        if (filter_var($occurrenceId, FILTER_VALIDATE_INT) === false) {
+            $errors[] = 'Invalid occurrence.';
         }
 
         if (empty($errors)) {
-            $progressId = (int) $progressId;
+            $occurrenceId = (int) $occurrenceId;
 
-            // Ownership chain: progress -> log -> habit. habit_id here
-            // is already the verified-owned one from the top of the file.
-            $stmt = mysqli_prepare($conn, 'DELETE FROM Bad_Habit_Progress
-                WHERE progress_id = ?
-                  AND log_id IN (SELECT log_id FROM HABIT_LOG WHERE habit_id = ?)');
-            mysqli_stmt_bind_param($stmt, 'ii', $progressId, $habitId);
+            $stmt = mysqli_prepare($conn, 'DELETE FROM BAD_HABIT_OCCURRENCE WHERE occurrence_id = ? AND habit_id = ?');
+            mysqli_stmt_bind_param($stmt, 'ii', $occurrenceId, $habitId);
             mysqli_stmt_execute($stmt);
             mysqli_stmt_close($stmt);
 
@@ -108,11 +91,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$progressStmt = mysqli_prepare($conn, 'SELECT Bad_Habit_Progress.*, HABIT_LOG.log_date AS log_date
-    FROM Bad_Habit_Progress
-    INNER JOIN HABIT_LOG ON Bad_Habit_Progress.log_id = HABIT_LOG.log_id
-    WHERE HABIT_LOG.habit_id = ?
-    ORDER BY Bad_Habit_Progress.log_date DESC, Bad_Habit_Progress.progress_id DESC');
+$progressStmt = mysqli_prepare($conn, 'SELECT occurrence_id, occurred_at, value, unit, notes
+    FROM BAD_HABIT_OCCURRENCE
+    WHERE habit_id = ?
+    ORDER BY occurred_at DESC, occurrence_id DESC');
 mysqli_stmt_bind_param($progressStmt, 'i', $habitId);
 mysqli_stmt_execute($progressStmt);
 $progressResult = mysqli_stmt_get_result($progressStmt);
@@ -123,6 +105,7 @@ mysqli_stmt_close($progressStmt);
 <html>
 <head>
   <title>Progress — Habit Track</title>
+  <link rel="stylesheet" href="/assets/css/style.css">
   <link rel="stylesheet" href="bad-habit-progress.css?v=20260801-2">
 </head>
 <body>
@@ -154,7 +137,8 @@ mysqli_stmt_close($progressStmt);
           <input type="hidden" name="action" value="add">
           <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
 
-          <div class="field"><input type="number" name="value" placeholder="Quantity (optional)"></div>
+          <div class="field"><input type="number" name="value" step="any" min="0" placeholder="Quantity (optional)"></div>
+          <div class="field"><input type="text" name="unit" maxlength="30" placeholder="Unit (optional, e.g. cigarettes)"></div>
           <div class="field"><input type="text" name="notes" placeholder="Notes — what happened, any trigger?"></div>
 
           <button type="submit" class="btn-primary btn-danger">Add entry</button>
@@ -162,15 +146,15 @@ mysqli_stmt_close($progressStmt);
       </div>
 
       <?php if (empty($progressEntries)): ?>
-        <div class="empty-state"><p>No entries yet — that's a good thing.</p></div>
+        <div class="empty-state"><p>No occurrences recorded yet.</p></div>
       <?php else: ?>
         <div class="progress-list">
           <?php foreach ($progressEntries as $p): ?>
             <div class="auth-card progress-card">
               <div>
-                <div class="progress-date"><?php echo htmlspecialchars($p['log_date']); ?></div>
+                <div class="progress-date"><?php echo htmlspecialchars($p['occurred_at']); ?></div>
                 <div class="progress-value">
-                  <?php echo $p['value'] !== null ? htmlspecialchars($p['value']) : 'Occurred'; ?>
+                  <?php echo $p['value'] !== null ? htmlspecialchars(formatDecimalValue((float) $p['value']) . ($p['unit'] ? ' ' . $p['unit'] : '')) : 'Occurred'; ?>
                 </div>
                 <?php if ($p['notes']): ?>
                   <div class="progress-notes"><?php echo htmlspecialchars($p['notes']); ?></div>
@@ -179,7 +163,7 @@ mysqli_stmt_close($progressStmt);
               <form method="POST" action="bad-habit-progress.php?habit_id=<?php echo $habitId; ?>">
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
-                <input type="hidden" name="progress_id" value="<?php echo $p['progress_id']; ?>">
+                <input type="hidden" name="occurrence_id" value="<?php echo $p['occurrence_id']; ?>">
                 <button type="submit" class="btn-delete">Delete</button>
               </form>
             </div>

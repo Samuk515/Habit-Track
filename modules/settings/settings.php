@@ -181,12 +181,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         )
                     )
                 )',
-                'DELETE FROM SUBTASK WHERE habit_id IN (
+                'DELETE FROM HABIT_LOG WHERE habit_id IN (
                     SELECT habit_id FROM HABIT WHERE category_id IN (
                         SELECT category_id FROM CATEGORY WHERE user_id = ?
                     )
                 )',
-                'DELETE FROM HABIT_LOG WHERE habit_id IN (
+                'DELETE FROM SUBTASK WHERE habit_id IN (
                     SELECT habit_id FROM HABIT WHERE category_id IN (
                         SELECT category_id FROM CATEGORY WHERE user_id = ?
                     )

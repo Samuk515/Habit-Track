@@ -25,23 +25,40 @@ document.addEventListener('DOMContentLoaded', () => {
         const form = select.closest('form');
         const wrapper = form ? form.querySelector('.target-value-field') : null;
         const input = wrapper ? wrapper.querySelector('input[name="target_value"]') : null;
-        if (!wrapper || !input) return;
+        const unitWrapper = form ? form.querySelector('.target-unit-field') : null;
+        const directionWrapper = form ? form.querySelector('.target-direction-field') : null;
+        if (!wrapper || !input || !unitWrapper || !directionWrapper) return;
 
         const update = () => {
             const type = select.value;
 
             if (NO_TARGET_TYPES.includes(type)) {
                 wrapper.style.display = 'none';
+                unitWrapper.style.display = 'none';
+                directionWrapper.style.display = 'none';
                 return;
             }
             wrapper.style.display = 'block';
+            directionWrapper.style.display = 'block';
 
             if (TIME_TYPES.includes(type)) {
                 input.type = 'time';
                 input.placeholder = '';
+                unitWrapper.style.display = 'none';
+                directionWrapper.style.display = 'none';
             } else {
                 input.type = 'number';
                 input.placeholder = PLACEHOLDERS[type] || 'Target value';
+                input.min = type === 'rating' ? '1' : '0';
+                if (type === 'rating') {
+                    input.max = '5';
+                } else if (type === 'percentage') {
+                    input.max = '100';
+                } else {
+                    input.removeAttribute('max');
+                }
+                unitWrapper.style.display = 'block';
+                directionWrapper.style.display = 'block';
             }
         };
 

@@ -60,8 +60,14 @@ function openLogSubtaskDialog(subtaskId) {
     if (!subtask) return;
 
     $('#log-subtask-id').val(subtask.id);
-    $('#log-subtask-value').val(subtask.today_value !== null ? subtask.today_value : '');
-    $('#log-subtask-unit').val(subtask.today_unit || '');
+    var value = subtask.today_value !== null ? subtask.today_value : '';
+    if (subtask.measurement_type === 'time_of_day' && value !== '') {
+        var minutes = Number(value);
+        value = String(Math.floor(minutes / 60)).padStart(2, '0')
+            + ':' + String(minutes % 60).padStart(2, '0');
+    }
+    $('#log-subtask-value').val(value);
+    $('#log-subtask-unit').val(subtask.today_unit || subtask.default_unit || '');
     $('#clear-log-subtask-id').val(subtask.id);
 
     if (subtask.logged_today) {

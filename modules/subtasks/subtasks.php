@@ -19,7 +19,8 @@ $failedLogValues = null;
 
 // Ownership verified ONCE, here, at the top of the file — every
 // query below trusts this $habitId without re-checking.
-$ownerStmt = mysqli_prepare($conn, 'SELECT HABIT.habit_id, HABIT.habit_name FROM HABIT
+$ownerStmt = mysqli_prepare($conn, 'SELECT HABIT.habit_id, HABIT.habit_name, HABIT.target_unit,
+    HABIT.measurement_type, HABIT.target_value, HABIT.target_direction FROM HABIT
     INNER JOIN CATEGORY ON HABIT.category_id = CATEGORY.category_id
     WHERE HABIT.habit_id = ? AND CATEGORY.user_id = ?');
 mysqli_stmt_bind_param($ownerStmt, 'ii', $habitId, $userId);
@@ -62,6 +63,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 mysqli_stmt_execute($insertStmt);
                 mysqli_stmt_close($insertStmt);
 
+                calculateAndSaveStreak($conn, $habitId);
                 header('Location: subtasks.php?habit_id=' . $habitId);
                 exit;
             }
@@ -85,6 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($affected === 0) {
                     $errors[] = 'Subtask not found.';
                 } else {
+                    calculateAndSaveStreak($conn, $habitId);
                     header('Location: subtasks.php?habit_id=' . $habitId);
                     exit;
                 }
@@ -106,13 +109,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (filter_var($subtaskId, FILTER_VALIDATE_INT) !== false) {
             $subtaskId = (int) $subtaskId;
 
+            mysqli_begin_transaction($conn);
+            $logDeleteStmt = mysqli_prepare($conn, 'DELETE FROM HABIT_LOG WHERE habit_id = ? AND subtask_id = ?');
+            mysqli_stmt_bind_param($logDeleteStmt, 'ii', $habitId, $subtaskId);
+            $deleteOk = mysqli_stmt_execute($logDeleteStmt);
+            mysqli_stmt_close($logDeleteStmt);
+
             $deleteStmt = mysqli_prepare($conn, 'DELETE FROM SUBTASK WHERE subtask_id = ? AND habit_id = ?');
             mysqli_stmt_bind_param($deleteStmt, 'ii', $subtaskId, $habitId);
-            mysqli_stmt_execute($deleteStmt);
+            $deleteOk = mysqli_stmt_execute($deleteStmt) && mysqli_stmt_affected_rows($deleteStmt) === 1 && $deleteOk;
             mysqli_stmt_close($deleteStmt);
 
-            header('Location: subtasks.php?habit_id=' . $habitId);
-            exit;
+            if ($deleteOk) {
+                mysqli_commit($conn);
+                calculateAndSaveStreak($conn, $habitId);
+                header('Location: subtasks.php?habit_id=' . $habitId);
+                exit;
+            }
+
+            mysqli_rollback($conn);
+            $errors[] = 'Could not delete this subtask. Please try again.';
         }
     }
 
@@ -138,20 +154,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $logUnit = trim($_POST['log_unit'] ?? '');
 
                 $logValue = null;
-                if ($logValueRaw !== '') {
-                    if (filter_var($logValueRaw, FILTER_VALIDATE_INT) === false) {
-                        $errors[] = 'Value must be a whole number.';
+                if ($habit['measurement_type'] === 'time_of_day') {
+                    if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $logValueRaw)) {
+                        $errors[] = 'Please enter a valid time.';
                     } else {
-                        $logValue = (int) $logValueRaw;
+                        [$hours, $minutes] = explode(':', $logValueRaw);
+                        $logValue = (float) (((int) $hours * 60) + (int) $minutes);
+                    }
+                    $logUnit = null;
+                } elseif ($logValueRaw !== '') {
+                    if (!preg_match('/^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/', $logValueRaw)
+                        || !is_finite((float) $logValueRaw)) {
+                        $errors[] = 'Value must be a valid number.';
+                    } else {
+                        $logValue = (float) $logValueRaw;
+                        if ($logValue < 0 || $logValue > 999999999.999) {
+                            $errors[] = 'Value must be between 0 and 999999999.999.';
+                        }
+                        if ($habit['measurement_type'] === 'rating' && ($logValue < 1 || $logValue > 5)) {
+                            $errors[] = 'Rating must be between 1 and 5.';
+                        } elseif ($habit['measurement_type'] === 'percentage' && ($logValue < 0 || $logValue > 100)) {
+                            $errors[] = 'Percentage must be between 0 and 100.';
+                        }
                     }
                 }
+                if ($habit['target_value'] !== null
+                    && $habit['measurement_type'] !== 'time_of_day'
+                    && $logValueRaw === '') {
+                    $errors[] = 'A value is required for this measured habit.';
+                }
                 if ($logUnit === '') {
-                    $logUnit = null;
+                    $logUnit = $habit['target_unit'] ?: null;
+                } elseif (strlen($logUnit) > 30) {
+                    $errors[] = 'Unit must be 30 characters or less.';
                 }
 
                 if (empty($errors)) {
-                    $existingStmt = mysqli_prepare($conn, 'SELECT log_id FROM HABIT_LOG WHERE habit_id = ? AND log_date = CURDATE()');
-                    mysqli_stmt_bind_param($existingStmt, 'i', $habitId);
+                    $existingStmt = mysqli_prepare($conn, 'SELECT log_id FROM HABIT_LOG WHERE habit_id = ? AND log_date = CURDATE() AND subtask_id = ?');
+                    mysqli_stmt_bind_param($existingStmt, 'ii', $habitId, $logSubtaskId);
                     mysqli_stmt_execute($existingStmt);
                     $existingResult = mysqli_stmt_get_result($existingStmt);
                     $existing = mysqli_fetch_assoc($existingResult);
@@ -159,13 +199,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     if ($existing) {
                         $logId = (int) $existing['log_id'];
-                        $updateStmt = mysqli_prepare($conn, "UPDATE HABIT_LOG SET subtask_id = ?, value = ?, unit = ?, status = 'done' WHERE log_id = ?");
-                        mysqli_stmt_bind_param($updateStmt, 'iisi', $logSubtaskId, $logValue, $logUnit, $logId);
+                        $updateStmt = mysqli_prepare($conn, "UPDATE HABIT_LOG SET value = ?, unit = ?, status = 'done' WHERE log_id = ?");
+                        mysqli_stmt_bind_param($updateStmt, 'dsi', $logValue, $logUnit, $logId);
                         mysqli_stmt_execute($updateStmt);
                         mysqli_stmt_close($updateStmt);
                     } else {
                         $insertStmt = mysqli_prepare($conn, "INSERT INTO HABIT_LOG (habit_id, subtask_id, log_date, value, unit, status) VALUES (?, ?, CURDATE(), ?, ?, 'done')");
-                        mysqli_stmt_bind_param($insertStmt, 'iiis', $habitId, $logSubtaskId, $logValue, $logUnit);
+                        mysqli_stmt_bind_param($insertStmt, 'iids', $habitId, $logSubtaskId, $logValue, $logUnit);
                         mysqli_stmt_execute($insertStmt);
                         mysqli_stmt_close($insertStmt);
                         $logId = (int) mysqli_insert_id($conn);
@@ -178,7 +218,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     $eventLabel = $subCheckRow['subtask_name'];
                     if ($logValue !== null) {
-                        $eventLabel .= ' (' . $logValue . ($logUnit ? ' ' . $logUnit : '') . ')';
+                        $valueLabel = $habit['measurement_type'] === 'time_of_day'
+                            ? formatMeasurementTarget('time_of_day', $logValue)
+                            : formatDecimalValue($logValue) . ($logUnit ? ' ' . $logUnit : '');
+                        $eventLabel .= ' (' . $valueLabel . ')';
                     }
 
                     $insertEventStmt = mysqli_prepare($conn, "INSERT INTO CALENDAR_EVENT (user_id, subtask_id, label, event_date, event_type, ref_id) VALUES (?, ?, ?, CURDATE(), 'subtask_log', ?)");
@@ -288,15 +331,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$todayLogStmt = mysqli_prepare($conn, 'SELECT HABIT_LOG.subtask_id, HABIT_LOG.value, HABIT_LOG.unit, SUBTASK.subtask_name AS logged_subtask_name
+$todayLogStmt = mysqli_prepare($conn, 'SELECT HABIT_LOG.subtask_id, HABIT_LOG.value, HABIT_LOG.unit
     FROM HABIT_LOG
-    LEFT JOIN SUBTASK ON HABIT_LOG.subtask_id = SUBTASK.subtask_id
-    WHERE HABIT_LOG.habit_id = ? AND HABIT_LOG.log_date = CURDATE()');
+    WHERE HABIT_LOG.habit_id = ? AND HABIT_LOG.log_date = CURDATE()
+      AND HABIT_LOG.subtask_id IS NOT NULL AND HABIT_LOG.status = \'done\'');
 mysqli_stmt_bind_param($todayLogStmt, 'i', $habitId);
 mysqli_stmt_execute($todayLogStmt);
 $todayLogResult = mysqli_stmt_get_result($todayLogStmt);
-$todayLog = mysqli_fetch_assoc($todayLogResult);
+$todayLogsBySubtask = [];
+while ($todayLog = mysqli_fetch_assoc($todayLogResult)) {
+    $todayLogsBySubtask[(int) $todayLog['subtask_id']] = $todayLog;
+}
 mysqli_stmt_close($todayLogStmt);
+$todayMeasuredTotal = array_reduce(
+    $todayLogsBySubtask,
+    static fn (float $total, array $log): float => $total + ($log['value'] !== null ? (float) $log['value'] : 0.0),
+    0.0
+);
 
 // DataTables handles pagination client-side now — fetch everything.
 $subtaskStmt = mysqli_prepare($conn, 'SELECT * FROM SUBTASK WHERE habit_id = ? ORDER BY order_no ASC');
@@ -306,16 +357,18 @@ $subtaskResult = mysqli_stmt_get_result($subtaskStmt);
 $subtasks = mysqli_fetch_all($subtaskResult, MYSQLI_ASSOC);
 mysqli_stmt_close($subtaskStmt);
 
-$subtasksForJs = array_map(function ($s) use ($todayLog) {
-    $isLoggedToday = $todayLog && (int) $todayLog['subtask_id'] === (int) $s['subtask_id'];
+$subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
+    $todayLog = $todayLogsBySubtask[(int) $s['subtask_id']] ?? null;
     return [
         'id' => (int) $s['subtask_id'],
         'name' => $s['subtask_name'],
         'description' => $s['description'],
         'is_optional' => (int) $s['is_optional'],
-        'logged_today' => $isLoggedToday,
-        'today_value' => $isLoggedToday && $todayLog['value'] !== null ? (int) $todayLog['value'] : null,
-        'today_unit' => $isLoggedToday ? $todayLog['unit'] : null,
+        'logged_today' => $todayLog !== null,
+        'today_value' => $todayLog && $todayLog['value'] !== null ? (float) $todayLog['value'] : null,
+        'today_unit' => $todayLog['unit'] ?? null,
+        'default_unit' => $habit['target_unit'],
+        'measurement_type' => $habit['measurement_type'],
     ];
 }, $subtasks);
 ?>
@@ -347,6 +400,14 @@ $subtasksForJs = array_map(function ($s) use ($todayLog) {
       <div class="page-header">
         <h1><?php echo htmlspecialchars($habit['habit_name']); ?> — Subtasks</h1>
       </div>
+      <?php if ($habit['target_value'] !== null): ?>
+        <p class="calendar-subtitle">
+          <?php echo $habit['measurement_type'] === 'time_of_day' ? 'Reference time: ' : 'Target: ' . ($habit['target_direction'] === 'at_most' ? '≤ ' : '≥ '); ?><?php echo htmlspecialchars(formatMeasurementTarget($habit['measurement_type'], (float) $habit['target_value'], $habit['target_unit'])); ?>
+          <?php if ($habit['measurement_type'] !== 'time_of_day'): ?>
+            · Today: <?php echo htmlspecialchars(formatMeasurementTarget($habit['measurement_type'], $todayMeasuredTotal, $habit['target_unit'])); ?>
+          <?php endif; ?>
+        </p>
+      <?php endif; ?>
 
       <?php foreach ($errors as $err): ?>
         <div class="error-box"><?php echo htmlspecialchars($err); ?></div>
@@ -383,16 +444,14 @@ $subtasksForJs = array_map(function ($s) use ($todayLog) {
           </thead>
           <tbody>
             <?php foreach ($subtasks as $s): ?>
-              <?php $isLoggedToday = ($todayLog && (int) $todayLog['subtask_id'] === (int) $s['subtask_id']); ?>
+              <?php $todayLog = $todayLogsBySubtask[(int) $s['subtask_id']] ?? null; $isLoggedToday = $todayLog !== null; ?>
               <tr>
                 <td><?php echo htmlspecialchars($s['subtask_name']); ?></td>
                 <td><?php echo $s['description'] ? htmlspecialchars($s['description']) : '—'; ?></td>
                 <td><?php echo $s['is_optional'] ? '<span class="badge-optional">Optional</span>' : '—'; ?></td>
                 <td>
                   <?php if ($isLoggedToday): ?>
-                    <span class="badge-logged">✓<?php echo $todayLog['value'] !== null ? ' ' . htmlspecialchars((string) (int) $todayLog['value']) : ''; ?><?php echo $todayLog['unit'] ? ' ' . htmlspecialchars($todayLog['unit']) : ''; ?></span>
-                  <?php elseif ($todayLog): ?>
-                    <span class="today-other-note">Today: <?php echo htmlspecialchars((string) $todayLog['logged_subtask_name']); ?></span>
+                    <span class="badge-logged">✓<?php echo $todayLog['value'] !== null ? ' ' . htmlspecialchars(formatMeasurementTarget($habit['measurement_type'], (float) $todayLog['value'], $todayLog['unit'])) : ''; ?></span>
                   <?php else: ?>
                     —
                   <?php endif; ?>
@@ -416,7 +475,7 @@ $subtasksForJs = array_map(function ($s) use ($todayLog) {
                     <input type="hidden" name="action" value="delete">
                     <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
                     <input type="hidden" name="subtask_id" value="<?php echo $s['subtask_id']; ?>">
-                    <button type="button" class="btn-delete" data-confirm-message="<?php echo htmlspecialchars('Delete "' . $s['subtask_name'] . '"? Any reminders tied to it will also be removed. This cannot be undone.'); ?>">Delete</button>
+                    <button type="button" class="btn-delete" data-confirm-message="<?php echo htmlspecialchars('Delete "' . $s['subtask_name'] . '"? This also deletes its completion history and any linked reminders. This cannot be undone.'); ?>">Delete</button>
                   </form>
                 </td>
               </tr>
@@ -450,8 +509,14 @@ $subtasksForJs = array_map(function ($s) use ($todayLog) {
           <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
           <input type="hidden" name="subtask_id" id="log-subtask-id">
 
-          <div class="field"><input type="number" name="log_value" id="log-subtask-value" placeholder="Value (optional)"></div>
-          <div class="field"><input type="text" name="log_unit" id="log-subtask-unit" placeholder="Unit (e.g. kg, minutes, reps)"></div>
+          <?php if ($habit['measurement_type'] === 'time_of_day'): ?>
+            <div class="field"><input type="time" name="log_value" id="log-subtask-value" required></div>
+          <?php else: ?>
+            <div class="field"><input type="number" name="log_value" id="log-subtask-value" step="any" min="<?php echo $habit['measurement_type'] === 'rating' ? '1' : '0'; ?>"<?php echo $habit['measurement_type'] === 'rating' ? ' max="5"' : ($habit['measurement_type'] === 'percentage' ? ' max="100"' : ''); ?><?php echo $habit['target_value'] !== null ? ' required' : ''; ?> placeholder="<?php echo $habit['target_value'] !== null ? 'Value' : 'Value (optional)'; ?>"></div>
+          <?php endif; ?>
+          <?php if ($habit['measurement_type'] !== 'time_of_day'): ?>
+            <div class="field"><input type="text" name="log_unit" id="log-subtask-unit" maxlength="30" placeholder="Unit (e.g. kg, minutes, reps)"></div>
+          <?php endif; ?>
 
           <button type="submit" class="btn-primary">Save log</button>
         </form>

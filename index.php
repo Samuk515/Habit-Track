@@ -49,8 +49,8 @@ if (isLoggedIn()) {
       </div>
       <div class="feature-card">
         <div class="feature-icon feature-icon--reminder">R</div>
-        <h3>Never Miss a Beat</h3>
-        <p>Set reminders tied to specific subtasks, so you always know when it's time.</p>
+        <h3>Timely Nudges</h3>
+        <p>Set a reminder for a subtask and receive a browser notification while the Reminders page is open.</p>
       </div>
       <div class="feature-card">
         <div class="feature-icon feature-icon--progress">P</div>

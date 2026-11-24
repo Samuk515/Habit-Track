@@ -72,6 +72,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       $label = trim($_POST['reminder_label'] ?? '');
       $reminderTime = trim($_POST['reminder_time'] ?? '');
       $reminderType = $_POST['reminder_type'] ?? '';
+      $onceDate = trim($_POST['once_date'] ?? '');
+      $weeklyDayRaw = $_POST['weekly_day'] ?? '';
       if ($label === '') {
         $errors[] = 'Reminder label is required.';
       }
@@ -84,9 +86,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Please select a valid reminder type.';
       }
 
+      $onceDateValue = null;
+      if ($reminderType === 'once') {
+        $date = DateTime::createFromFormat('!Y-m-d', $onceDate);
+        if (!$date || $date->format('Y-m-d') !== $onceDate || $onceDate < date('Y-m-d')) {
+          $errors[] = 'Please select a valid date today or later.';
+        } else {
+          $onceDateValue = $onceDate;
+        }
+      }
+
+      $weeklyDay = null;
+      if ($reminderType === 'weekly') {
+        if (filter_var($weeklyDayRaw, FILTER_VALIDATE_INT) === false
+          || (int) $weeklyDayRaw < 1
+          || (int) $weeklyDayRaw > 7) {
+          $errors[] = 'Please select a weekday.';
+        } else {
+          $weeklyDay = (int) $weeklyDayRaw;
+        }
+      }
+
       if (empty($errors)) {
-        $stmt = mysqli_prepare($conn, 'INSERT INTO REMINDER (user_id, subtask_id, label, reminder_time, reminder_type, is_active) VALUES (?, NULL, ?, ?, ?, 1)');
-        mysqli_stmt_bind_param($stmt, 'isss', $userId, $label, $reminderTime, $reminderType);
+        $stmt = mysqli_prepare($conn, 'INSERT INTO REMINDER (user_id, subtask_id, label, reminder_time, once_date, weekly_day, reminder_type, is_active) VALUES (?, NULL, ?, ?, ?, ?, ?, 1)');
+        mysqli_stmt_bind_param($stmt, 'isssis', $userId, $label, $reminderTime, $onceDateValue, $weeklyDay, $reminderType);
         mysqli_stmt_execute($stmt);
         mysqli_stmt_close($stmt);
         header('Location: calendar.php?success=reminder');
@@ -205,10 +228,26 @@ $eventsForJs = array_map(function ($e) {
             <div class="field"><input type="text" name="reminder_label" maxlength="255" placeholder="Reminder label" required></div>
             <div class="field"><input type="time" name="reminder_time" required></div>
             <div class="field">
-              <select name="reminder_type" class="select-input" required>
+              <select name="reminder_type" id="calendar-reminder-type" class="select-input" required>
                 <option value="daily">Daily</option>
                 <option value="weekly">Weekly</option>
                 <option value="once">Once</option>
+              </select>
+            </div>
+            <div class="field" id="calendar-reminder-once-field">
+              <label for="calendar-reminder-once-date">Date</label>
+              <input type="date" name="once_date" id="calendar-reminder-once-date" min="<?php echo date('Y-m-d'); ?>">
+            </div>
+            <div class="field" id="calendar-reminder-weekly-field">
+              <label for="calendar-reminder-weekly-day">Weekday</label>
+              <select name="weekly_day" id="calendar-reminder-weekly-day" class="select-input">
+                <option value="1">Monday</option>
+                <option value="2">Tuesday</option>
+                <option value="3">Wednesday</option>
+                <option value="4">Thursday</option>
+                <option value="5">Friday</option>
+                <option value="6">Saturday</option>
+                <option value="7">Sunday</option>
               </select>
             </div>
             <button type="submit" class="btn-primary">Add Reminder</button>
@@ -264,6 +303,23 @@ $eventsForJs = array_map(function ($e) {
 
   <script>
     window.CALENDAR_EVENTS = <?php echo json_encode($eventsForJs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+  </script>
+  <script>
+    const calendarReminderType = document.getElementById('calendar-reminder-type');
+    const calendarOnceField = document.getElementById('calendar-reminder-once-field');
+    const calendarOnceDate = document.getElementById('calendar-reminder-once-date');
+    const calendarWeeklyField = document.getElementById('calendar-reminder-weekly-field');
+    const calendarWeeklyDay = document.getElementById('calendar-reminder-weekly-day');
+    const updateCalendarReminderFields = () => {
+      const isOnce = calendarReminderType.value === 'once';
+      const isWeekly = calendarReminderType.value === 'weekly';
+      calendarOnceField.style.display = isOnce ? 'block' : 'none';
+      calendarOnceDate.required = isOnce;
+      calendarWeeklyField.style.display = isWeekly ? 'block' : 'none';
+      calendarWeeklyDay.required = isWeekly;
+    };
+    calendarReminderType.addEventListener('change', updateCalendarReminderFields);
+    updateCalendarReminderFields();
   </script>
   <script src="Calendar.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.5.1/jquery.min.js" integrity="sha512-bLT0Qm9VnAYZDflyKcBaQ2gg0hSYNQrJ8RilYldYQ1FxQYoCLtUjuuRuZo+fjqhx/qtq/1itJ0C2ejDxltZVFg==" crossorigin="anonymous"></script>
