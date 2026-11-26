@@ -102,8 +102,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (empty($errors)) {
             $ownerStmt = mysqli_prepare($conn, 'SELECT HABIT.habit_id, HABIT.habit_name, HABIT.habit_nature,
-                HABIT.measurement_type, HABIT.target_value, HABIT.target_unit,
-                HABIT.target_direction,
+                HABIT.measurement_type, HABIT.target_value, HABIT.target_min_value,
+                HABIT.target_max_value, HABIT.target_unit,
                 (SELECT COUNT(*) FROM SUBTASK WHERE SUBTASK.habit_id = HABIT.habit_id AND SUBTASK.is_optional = 0) AS required_subtasks
                 FROM HABIT
                 INNER JOIN CATEGORY ON HABIT.category_id = CATEGORY.category_id
@@ -153,10 +153,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ? null
                 : ($habit['target_unit'] ?: null);
             $logStatus = measurementTargetReached(
-                $habit['target_value'] !== null ? (float) $habit['target_value'] : null,
+                $habit['target_min_value'] !== null ? (float) $habit['target_min_value'] : null,
+                $habit['target_max_value'] !== null ? (float) $habit['target_max_value'] : null,
                 $logValue,
-                $habit['measurement_type'],
-                $habit['target_direction']
+                $habit['measurement_type']
             ) ? 'done' : 'partial';
             $existingStmt = mysqli_prepare($conn, 'SELECT log_id FROM HABIT_LOG WHERE habit_id = ? AND log_date = CURDATE() AND subtask_id IS NULL');
             mysqli_stmt_bind_param($existingStmt, 'i', $habitId);
@@ -215,7 +215,8 @@ mysqli_stmt_close($streakHabitStmt);
 
 $stmt = mysqli_prepare($conn, "SELECT
     HABIT.habit_id, HABIT.habit_name, HABIT.habit_nature, HABIT.target_type,
-    HABIT.measurement_type, HABIT.target_value, HABIT.target_unit, HABIT.target_direction,
+    HABIT.measurement_type, HABIT.target_value, HABIT.target_min_value,
+    HABIT.target_max_value, HABIT.target_unit,
     EXISTS (SELECT 1 FROM SUBTASK WHERE SUBTASK.habit_id = HABIT.habit_id AND SUBTASK.is_optional = 0) AS has_required_subtasks,
     CATEGORY.category_name,
     CASE WHEN EXISTS (
@@ -240,24 +241,27 @@ $stmt = mysqli_prepare($conn, "SELECT
               )
         )
         AND (
-            HABIT.target_value IS NULL
+            (HABIT.target_min_value IS NULL AND HABIT.target_max_value IS NULL)
             OR HABIT.measurement_type = 'time_of_day'
             OR (
-                SELECT COALESCE(SUM(measured_log.value), 0)
-                FROM HABIT_LOG AS measured_log
-                WHERE measured_log.habit_id = HABIT.habit_id
-                  AND measured_log.log_date = CURDATE()
-                  AND measured_log.subtask_id IS NOT NULL
-                  AND measured_log.status = 'done'
-            ) >= HABIT.target_value AND HABIT.target_direction = 'at_least'
-            OR (
-                SELECT COALESCE(SUM(measured_log.value), 0)
-                FROM HABIT_LOG AS measured_log
-                WHERE measured_log.habit_id = HABIT.habit_id
-                  AND measured_log.log_date = CURDATE()
-                  AND measured_log.subtask_id IS NOT NULL
-                  AND measured_log.status = 'done'
-            ) <= HABIT.target_value AND HABIT.target_direction = 'at_most'
+                (HABIT.target_min_value IS NULL OR (
+                    SELECT COALESCE(SUM(measured_log.value), 0)
+                    FROM HABIT_LOG AS measured_log
+                    WHERE measured_log.habit_id = HABIT.habit_id
+                      AND measured_log.log_date = CURDATE()
+                      AND measured_log.subtask_id IS NOT NULL
+                      AND measured_log.status = 'done'
+                ) >= HABIT.target_min_value)
+                AND
+                (HABIT.target_max_value IS NULL OR (
+                    SELECT COALESCE(SUM(measured_log.value), 0)
+                    FROM HABIT_LOG AS measured_log
+                    WHERE measured_log.habit_id = HABIT.habit_id
+                      AND measured_log.log_date = CURDATE()
+                      AND measured_log.subtask_id IS NOT NULL
+                      AND measured_log.status = 'done'
+                ) <= HABIT.target_max_value)
+            )
         )
     ) THEN 'done' ELSE NULL END AS today_status,
     (SELECT direct_log.value FROM HABIT_LOG AS direct_log
@@ -283,10 +287,20 @@ $result = mysqli_stmt_get_result($stmt);
 $habits = mysqli_fetch_all($result, MYSQLI_ASSOC);
 mysqli_stmt_close($stmt);
 
-$badHabitStmt = mysqli_prepare($conn, "SELECT HABIT.habit_id, HABIT.habit_name, CATEGORY.category_name
+$badHabitStmt = mysqli_prepare($conn, "SELECT HABIT.habit_id, HABIT.habit_name, CATEGORY.category_name,
+        COALESCE(SUM(CASE
+            WHEN BAD_HABIT_OCCURRENCE.occurred_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+              AND BAD_HABIT_OCCURRENCE.occurred_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)
+            THEN 1 ELSE 0 END), 0) AS recent_occurrences,
+        COALESCE(SUM(CASE
+            WHEN BAD_HABIT_OCCURRENCE.occurred_at >= DATE_SUB(CURDATE(), INTERVAL 13 DAY)
+              AND BAD_HABIT_OCCURRENCE.occurred_at < DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+            THEN 1 ELSE 0 END), 0) AS previous_occurrences
     FROM HABIT
     INNER JOIN CATEGORY ON HABIT.category_id = CATEGORY.category_id
+    LEFT JOIN BAD_HABIT_OCCURRENCE ON BAD_HABIT_OCCURRENCE.habit_id = HABIT.habit_id
     WHERE CATEGORY.user_id = ? AND HABIT.habit_nature = 'bad'
+    GROUP BY HABIT.habit_id
     ORDER BY HABIT.created_at DESC");
 mysqli_stmt_bind_param($badHabitStmt, 'i', $userId);
 mysqli_stmt_execute($badHabitStmt);
@@ -320,24 +334,27 @@ $logStmt = mysqli_prepare($conn, "SELECT HABIT_LOG.habit_id, HABIT_LOG.log_date
             )
         )
         AND (
-            HABIT.target_value IS NULL
+            (HABIT.target_min_value IS NULL AND HABIT.target_max_value IS NULL)
             OR HABIT.measurement_type = 'time_of_day'
             OR (
-                SELECT COALESCE(SUM(measured_log.value), 0)
-                FROM HABIT_LOG AS measured_log
-                WHERE measured_log.habit_id = HABIT.habit_id
-                  AND measured_log.log_date = HABIT_LOG.log_date
-                  AND measured_log.subtask_id IS NOT NULL
-                  AND measured_log.status = 'done'
-            ) >= HABIT.target_value AND HABIT.target_direction = 'at_least'
-            OR (
-                SELECT COALESCE(SUM(measured_log.value), 0)
-                FROM HABIT_LOG AS measured_log
-                WHERE measured_log.habit_id = HABIT.habit_id
-                  AND measured_log.log_date = HABIT_LOG.log_date
-                  AND measured_log.subtask_id IS NOT NULL
-                  AND measured_log.status = 'done'
-            ) <= HABIT.target_value AND HABIT.target_direction = 'at_most'
+                (HABIT.target_min_value IS NULL OR (
+                    SELECT COALESCE(SUM(measured_log.value), 0)
+                    FROM HABIT_LOG AS measured_log
+                    WHERE measured_log.habit_id = HABIT.habit_id
+                      AND measured_log.log_date = HABIT_LOG.log_date
+                      AND measured_log.subtask_id IS NOT NULL
+                      AND measured_log.status = 'done'
+                ) >= HABIT.target_min_value)
+                AND
+                (HABIT.target_max_value IS NULL OR (
+                    SELECT COALESCE(SUM(measured_log.value), 0)
+                    FROM HABIT_LOG AS measured_log
+                    WHERE measured_log.habit_id = HABIT.habit_id
+                      AND measured_log.log_date = HABIT_LOG.log_date
+                      AND measured_log.subtask_id IS NOT NULL
+                      AND measured_log.status = 'done'
+                ) <= HABIT.target_max_value)
+            )
         )
       )
     )
@@ -359,6 +376,7 @@ $today = new DateTimeImmutable('today');
 $habitInsights = [];
 $monthlyDone = 0.0;
 $weeklyDone = 0.0;
+$previousWeeklyDone = 0.0;
 $monthlyExpected = 0.0;
 $weeklyExpected = 0.0;
 $monthlyGoalGap = 0.0;
@@ -368,12 +386,16 @@ foreach ($habits as $habitIndex => $habit) {
   $habitId = (int) $habit['habit_id'];
   $weeklyDates = [];
   $monthlyHabitDone = 0;
+  $previousWeeklyHabitDone = 0;
 
   for ($offset = 29; $offset >= 0; $offset--) {
     $date = $today->sub(new DateInterval('P' . $offset . 'D'))->format('Y-m-d');
     $isDone = !empty($logsByHabit[$habitId][$date]);
     if ($isDone) {
       $monthlyHabitDone++;
+      if ($offset >= 7 && $offset < 14) {
+        $previousWeeklyHabitDone++;
+      }
     }
     if ($offset < 7) {
       $weeklyDates[] = [
@@ -387,6 +409,7 @@ foreach ($habits as $habitIndex => $habit) {
   $weeklyHabitTarget = habitGoalForDays((string) $habit['target_type'], 7);
   $monthlyHabitTarget = habitGoalForDays((string) $habit['target_type'], 30);
   $weeklyDone += min($weeklyHabitDone, $weeklyHabitTarget);
+  $previousWeeklyDone += min($previousWeeklyHabitDone, $weeklyHabitTarget);
   $monthlyDone += min($monthlyHabitDone, $monthlyHabitTarget);
   $weeklyExpected += $weeklyHabitTarget;
   $monthlyExpected += $monthlyHabitTarget;
@@ -398,6 +421,10 @@ foreach ($habits as $habitIndex => $habit) {
   $habits[$habitIndex]['weekly_percentage'] = $weeklyHabitTarget > 0
     ? (int) round((min($weeklyHabitDone, $weeklyHabitTarget) / $weeklyHabitTarget) * 100)
     : 0;
+  $previousHabitWeeklyPercentage = $weeklyHabitTarget > 0
+    ? (int) round((min($previousWeeklyHabitDone, $weeklyHabitTarget) / $weeklyHabitTarget) * 100)
+    : 0;
+  $habits[$habitIndex]['weekly_change'] = $habits[$habitIndex]['weekly_percentage'] - $previousHabitWeeklyPercentage;
   $habits[$habitIndex]['monthly_percentage'] = $monthlyHabitTarget > 0
     ? (int) round((min($monthlyHabitDone, $monthlyHabitTarget) / $monthlyHabitTarget) * 100)
     : 0;
@@ -405,6 +432,8 @@ foreach ($habits as $habitIndex => $habit) {
 }
 
 $weeklyPercentage = $weeklyExpected > 0 ? (int) round(($weeklyDone / $weeklyExpected) * 100) : 0;
+$previousWeeklyPercentage = $weeklyExpected > 0 ? (int) round(($previousWeeklyDone / $weeklyExpected) * 100) : 0;
+$weeklyChange = $weeklyPercentage - $previousWeeklyPercentage;
 $monthlyPercentage = $monthlyExpected > 0 ? (int) round(($monthlyDone / $monthlyExpected) * 100) : 0;
 usort($habits, static function (array $first, array $second): int {
   return $second['monthly_percentage'] <=> $first['monthly_percentage'];
@@ -417,7 +446,7 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
 <head>
   <title>Dashboard — Habit Track</title>
   <link rel="stylesheet" href="/assets/css/style.css">
-  <link rel="stylesheet" href="dashboard.css?v=20260927-1">
+  <link rel="stylesheet" href="dashboard.css?v=20261126-1">
 </head>
 <body>
   <div class="app-layout">
@@ -459,8 +488,14 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
                 <div class="habit-streak">🔥 <?php echo (int) $h['current_streak']; ?> <?php echo $h['target_type'] === 'daily' ? 'days' : 'weeks'; ?></div>
               <?php endif; ?>
               <div class="habit-name"><?php echo htmlspecialchars($h['habit_name']); ?></div>
-              <?php if ($h['target_value'] !== null): ?>
-                <div class="habit-category"><?php echo $h['measurement_type'] === 'time_of_day' ? 'Reference time: ' : 'Target: ' . ($h['target_direction'] === 'at_most' ? '≤ ' : '≥ '); ?><?php echo htmlspecialchars(formatMeasurementTarget($h['measurement_type'], (float) $h['target_value'], $h['target_unit'])); ?></div>
+              <?php if ($h['measurement_type'] === 'time_of_day' && $h['target_value'] !== null): ?>
+                <div class="habit-category">Reference time: <?php echo htmlspecialchars(formatMeasurementTarget('time_of_day', (float) $h['target_value'])); ?></div>
+              <?php elseif ($h['target_min_value'] !== null || $h['target_max_value'] !== null): ?>
+                <div class="habit-category">Target: <?php echo htmlspecialchars(formatMeasurementBounds(
+                    $h['target_min_value'] !== null ? (float) $h['target_min_value'] : null,
+                    $h['target_max_value'] !== null ? (float) $h['target_max_value'] : null,
+                    $h['target_unit']
+                )); ?></div>
               <?php endif; ?>
               <?php if ($h['has_required_subtasks']): ?>
                 <a href="../subtasks/subtasks.php?habit_id=<?php echo $h['habit_id']; ?>" class="btn-primary">
@@ -477,7 +512,11 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
                       : '');
                 ?>
                 <?php if ($h['today_value'] !== null && !$isDone): ?>
-                  <div class="habit-category">Target not met: <?php echo htmlspecialchars(formatMeasurementTarget($h['measurement_type'], (float) $h['today_value'], $h['today_unit'])); ?> / <?php echo htmlspecialchars(formatMeasurementTarget($h['measurement_type'], (float) $h['target_value'], $h['target_unit'])); ?></div>
+                  <div class="habit-category">Target not met: <?php echo htmlspecialchars(formatMeasurementTarget($h['measurement_type'], (float) $h['today_value'], $h['today_unit'])); ?> / <?php echo htmlspecialchars(formatMeasurementBounds(
+                      $h['target_min_value'] !== null ? (float) $h['target_min_value'] : null,
+                      $h['target_max_value'] !== null ? (float) $h['target_max_value'] : null,
+                      $h['target_unit']
+                  )); ?></div>
                 <?php elseif ($h['today_value'] !== null): ?>
                   <div class="habit-category">Recorded: <?php echo htmlspecialchars(formatMeasurementTarget($h['measurement_type'], (float) $h['today_value'], $h['today_unit'])); ?></div>
                 <?php endif; ?>
@@ -529,7 +568,7 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
           </div>
 
           <div class="insight-summary-grid">
-            <div class="insight-stat"><span>Weekly goal completion</span><strong><?php echo $weeklyPercentage; ?>%</strong><small><?php echo formatDecimalValue($weeklyDone); ?> of <?php echo formatDecimalValue($weeklyExpected); ?> goal check-ins</small></div>
+            <div class="insight-stat"><span>Weekly goal completion</span><strong><?php echo $weeklyPercentage; ?>%</strong><small><?php echo formatDecimalValue($weeklyDone); ?> of <?php echo formatDecimalValue($weeklyExpected); ?> goal check-ins</small><small class="trend-note <?php echo $weeklyChange > 0 ? 'trend-positive' : ($weeklyChange < 0 ? 'trend-attention' : ''); ?>"><?php echo $weeklyChange > 0 ? '+' : ''; ?><?php echo $weeklyChange; ?> percentage points vs previous 7 days</small></div>
             <div class="insight-stat"><span>Monthly goal completion</span><strong><?php echo $monthlyPercentage; ?>%</strong><small><?php echo formatDecimalValue($monthlyDone); ?> of <?php echo formatDecimalValue($monthlyExpected); ?> normalized goal check-ins</small></div>
             <div class="insight-stat"><span>Active streaks</span><strong><?php echo $activeStreakCount; ?></strong><small>good habits on track</small></div>
             <div class="insight-stat"><span>Good habits</span><strong><?php echo count($habits); ?></strong><small>tracked in your dashboard</small></div>
@@ -551,7 +590,7 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
             <div class="habit-progress-list">
               <?php foreach ($habits as $habit): ?>
                 <div class="habit-progress-row">
-                  <div class="habit-progress-meta"><strong><?php echo htmlspecialchars($habit['habit_name']); ?></strong><span><?php echo $habit['weekly_percentage']; ?>% of weekly target · <?php echo (int) $habit['current_streak']; ?> <?php echo $habit['target_type'] === 'daily' ? 'day' : 'week'; ?> streak</span></div>
+                  <div class="habit-progress-meta"><strong><?php echo htmlspecialchars($habit['habit_name']); ?></strong><span><?php echo $habit['weekly_percentage']; ?>% of weekly target · <?php echo (int) $habit['current_streak']; ?> <?php echo $habit['target_type'] === 'daily' ? 'day' : 'week'; ?> streak · <?php echo $habit['weekly_change'] > 0 ? '+' : ''; ?><?php echo $habit['weekly_change']; ?> pts vs prior 7 days</span></div>
                   <div class="progress-bars">
                     <?php foreach ($habit['weekly_dates'] as $date): ?>
                       <div class="progress-day"><span class="progress-bar <?php echo $date['done'] ? 'progress-bar-done' : ''; ?>"></span><small><?php echo htmlspecialchars($date['label']); ?></small></div>
@@ -569,7 +608,8 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
             <div class="section-heading-row">
               <div>
                 <p class="eyebrow">Track without judgment</p>
-                <h2 id="bad-habits-heading" class="section-heading">Bad-habit occurrences</h2>
+                <h2 id="bad-habits-heading" class="section-heading">Habits to reduce</h2>
+                <p class="trend-caption">Compare occurrence counts over the last 7 days with the previous 7 days.</p>
               </div>
             </div>
             <div class="habit-grid">
@@ -577,6 +617,27 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
                 <div class="auth-card habit-card">
                   <div class="habit-category"><?php echo htmlspecialchars($badHabit['category_name']); ?></div>
                   <div class="habit-name"><?php echo htmlspecialchars($badHabit['habit_name']); ?></div>
+                  <?php
+                    $recentOccurrences = (int) $badHabit['recent_occurrences'];
+                    $previousOccurrences = (int) $badHabit['previous_occurrences'];
+                    if ($recentOccurrences === 0) {
+                      $occurrenceTrend = $previousOccurrences > 0
+                        ? 'No occurrences this week · ' . $previousOccurrences . ' fewer than the previous 7 days'
+                        : 'No occurrences in the past 7 days';
+                      $occurrenceTrendClass = 'trend-positive';
+                    } elseif ($recentOccurrences < $previousOccurrences) {
+                      $occurrenceTrend = ($previousOccurrences - $recentOccurrences) . ' fewer than the previous 7 days';
+                      $occurrenceTrendClass = 'trend-positive';
+                    } elseif ($recentOccurrences > $previousOccurrences) {
+                      $occurrenceTrend = ($recentOccurrences - $previousOccurrences) . ' more than the previous 7 days';
+                      $occurrenceTrendClass = 'trend-attention';
+                    } else {
+                      $occurrenceTrend = 'No change from the previous 7 days';
+                      $occurrenceTrendClass = '';
+                    }
+                  ?>
+                  <div class="habit-category"><?php echo $recentOccurrences; ?> occurrence(s) in the past 7 days</div>
+                  <p class="habit-trend <?php echo $occurrenceTrendClass; ?>"><?php echo htmlspecialchars($occurrenceTrend); ?></p>
                   <a href="../bad-habit-progress/bad-habit-progress.php?habit_id=<?php echo (int) $badHabit['habit_id']; ?>" class="btn-primary">Log occurrence</a>
                 </div>
               <?php endforeach; ?>

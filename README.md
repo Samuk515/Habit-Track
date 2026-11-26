@@ -33,6 +33,7 @@ Habit Track lets users organize habits into categories, break habits into indepe
 - Automatic streak calculation against each habit's target cadence; required subtasks must all be complete
 - Habit insights dashboard with frequency-adjusted weekly/monthly goal completion, goal gaps, and per-habit progress
 - Bad-habit occurrence tracking with value, unit, and notes, separate from positive check-ins
+- Week-over-week progress feedback for good habits and occurrence reductions, keeping behavior tracking separate and non-judgmental
 - Reminders linked to subtasks or standalone (one-time date, daily, or selected weekday) with pause/resume
 - Browser notifications while the Reminders page is open and permission is granted
 - Calendar auto-populated from subtask activity with month grid and activity log
@@ -55,9 +56,11 @@ The current relational schema includes the following entities:
 | REMINDER | User-owned reminders optionally linked to subtasks |
 | CALENDAR_EVENT | Calendar entries auto-generated from subtask activity |
 
-The startup migration preserves existing habit logs and moves existing bad-habit progress into the separate occurrence table. Weekly and twice-weekly dashboard scores are normalized to their target frequency; monthly weekly-frequency goals use a 30-day average.
+The startup migration preserves existing habit logs, moves existing bad-habit progress into the separate occurrence table, and carries existing minimum/maximum targets forward when adding range support. Weekly and twice-weekly dashboard scores are normalized to their target frequency; monthly weekly-frequency goals use a 30-day average.
 
-Numeric habit targets can be configured as minimums or maximums for a successful check-in. Time-of-day targets remain references because the app cannot determine whether earlier or later is better for a particular habit.
+Numeric habit targets can have a minimum, a maximum, or both; a check-in meets a two-sided target only when it falls within the inclusive range. For example, sleep can be tracked within a user-chosen range such as 7–8 hours, while screen time can use a maximum. Time-of-day targets remain references because the app cannot determine whether earlier or later is better for a particular habit.
+
+Use an `at least` target for habits to build and an `at most` target for habits to limit (for example, setting a daily maximum for screen time or excess sleep). The dashboard compares good-habit goal completion and bad-habit occurrence counts over the latest 7 days with the preceding 7 days; reducing occurrences is shown as progress, while bad-habit events never count as completed habits or streaks.
 
 For measured habits with subtasks, each logged subtask needs a numeric value so the app can evaluate the combined target accurately.
 

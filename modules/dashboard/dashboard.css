@@ -112,6 +112,31 @@
 	color: var(--purple-dark);
 }
 
+.insight-stat .trend-note {
+	display: block;
+	margin-top: 5px;
+}
+
+.trend-positive {
+	color: #24964d !important;
+}
+
+.trend-attention {
+	color: #a96813 !important;
+}
+
+.trend-caption {
+	margin: -6px 0 14px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.habit-trend {
+	margin: -8px 0 14px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
 .insights-main-grid {
 	display: grid;
 	grid-template-columns: 1.35fr 1fr;

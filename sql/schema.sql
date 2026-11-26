@@ -39,6 +39,8 @@ CREATE TABLE HABIT (
   habit_nature ENUM('good', 'bad') NOT NULL DEFAULT 'good',
   measurement_type ENUM('boolean', 'count', 'duration', 'weight', 'distance', 'rating', 'percentage', 'steps', 'custom', 'money', 'time_of_day', 'score', 'volume', 'partial') NOT NULL DEFAULT 'boolean',
   target_value DECIMAL(12,3) NULL,
+  target_min_value DECIMAL(12,3) NULL,
+  target_max_value DECIMAL(12,3) NULL,
   target_unit VARCHAR(30) NULL,
   target_direction ENUM('at_least', 'at_most') NOT NULL DEFAULT 'at_least',
   target_type ENUM('daily', 'twice a week', 'weekly') NOT NULL DEFAULT 'daily',

@@ -33,13 +33,23 @@ if (formatMeasurementTarget('time_of_day', 510.0) !== '08:30'
     throw new RuntimeException('Measurement targets must preserve their display format and units.');
 }
 
-if (measurementTargetReached(5.0, 4.5, 'count')
-    || !measurementTargetReached(5.0, 5.0, 'count')
-    || !measurementTargetReached(8.0, 7.0, 'weight', 'at_most')
-    || measurementTargetReached(8.0, 9.0, 'weight', 'at_most')
-    || !measurementTargetReached(8.0, 7.0, 'time_of_day', 'at_most')
-    || !measurementTargetReached(null, 0.0, 'count')) {
-    throw new RuntimeException('Measured check-ins must follow their configured target direction.');
+if (measurementTargetReached(5.0, null, 4.5, 'count')
+    || !measurementTargetReached(5.0, null, 5.0, 'count')
+    || !measurementTargetReached(null, 8.0, 7.0, 'weight')
+    || measurementTargetReached(null, 8.0, 9.0, 'weight')
+    || !measurementTargetReached(7.0, 8.0, 7.0, 'duration')
+    || !measurementTargetReached(7.0, 8.0, 8.0, 'duration')
+    || measurementTargetReached(7.0, 8.0, 6.9, 'duration')
+    || measurementTargetReached(7.0, 8.0, 8.1, 'duration')
+    || !measurementTargetReached(null, null, 0.0, 'count')
+    || !measurementTargetReached(8.0, null, 4.0, 'time_of_day')) {
+    throw new RuntimeException('Measured check-ins must fall within configured target bounds.');
+}
+
+if (formatMeasurementBounds(7.0, 8.0, 'hours') !== '7–8 hours'
+    || formatMeasurementBounds(7.0, null, 'hours') !== '≥ 7 hours'
+    || formatMeasurementBounds(null, 8.0, 'hours') !== '≤ 8 hours') {
+    throw new RuntimeException('Target boundaries must format as a range or one-sided limit.');
 }
 
 echo "Habit goal tests passed.\n";

@@ -34,15 +34,16 @@ function populateEditDialog(habit) {
     $('#edit-habit-nature').val(habit.nature);
     $('#edit-habit-measurement').val(habit.measurement_type).trigger('change');
 
-    var targetDisplay = '';
+    var referenceDisplay = '';
     if (habit.target_value !== null) {
-        targetDisplay = habit.measurement_type === 'time_of_day'
+        referenceDisplay = habit.measurement_type === 'time_of_day'
             ? formatMinutesAsTime(habit.target_value)
             : habit.target_value;
     }
-    $('#edit-habit-target-value').val(targetDisplay);
+    $('#edit-habit-target-value').val(referenceDisplay);
+    $('#edit-habit-target-min-value').val(habit.target_min_value === null ? '' : habit.target_min_value);
+    $('#edit-habit-target-max-value').val(habit.target_max_value === null ? '' : habit.target_max_value);
     $('#edit-habit-target-unit').val(habit.target_unit || '');
-    $('#edit-habit-target-direction').val(habit.target_direction || 'at_least');
     $('#edit-habit-target-type').val(habit.target_type);
     $('#edit-habit-description').val(habit.description || '');
 }

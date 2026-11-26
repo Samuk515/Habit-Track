@@ -50,6 +50,8 @@ $ddlStatements = [
         habit_nature ENUM('good', 'bad') NOT NULL DEFAULT 'good',
         measurement_type ENUM('boolean', 'count', 'duration', 'weight', 'distance', 'rating', 'percentage', 'steps', 'custom', 'money', 'time_of_day', 'score', 'volume', 'partial') NOT NULL DEFAULT 'boolean',
         target_value DECIMAL(12,3) NULL,
+        target_min_value DECIMAL(12,3) NULL,
+        target_max_value DECIMAL(12,3) NULL,
         target_unit VARCHAR(30) NULL,
         target_direction ENUM('at_least', 'at_most') NOT NULL DEFAULT 'at_least',
         target_type ENUM('daily', 'twice a week', 'weekly') NOT NULL DEFAULT 'daily',
@@ -166,6 +168,44 @@ if (mysqli_num_rows($targetDirectionColumn) === 0) {
         error_log('DB schema migration failed: ' . mysqli_error($conn));
         die('A system error occurred while updating the database.');
     }
+}
+
+$targetMinValueColumn = mysqli_query($conn, "SHOW COLUMNS FROM HABIT LIKE 'target_min_value'");
+if ($targetMinValueColumn === false) {
+    error_log('DB schema check failed: ' . mysqli_error($conn));
+    die('A system error occurred while checking the database schema.');
+}
+if (mysqli_num_rows($targetMinValueColumn) === 0) {
+    $alterResult = mysqli_query($conn, 'ALTER TABLE HABIT ADD COLUMN target_min_value DECIMAL(12,3) NULL AFTER target_value');
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$targetMaxValueColumn = mysqli_query($conn, "SHOW COLUMNS FROM HABIT LIKE 'target_max_value'");
+if ($targetMaxValueColumn === false) {
+    error_log('DB schema check failed: ' . mysqli_error($conn));
+    die('A system error occurred while checking the database schema.');
+}
+if (mysqli_num_rows($targetMaxValueColumn) === 0) {
+    $alterResult = mysqli_query($conn, 'ALTER TABLE HABIT ADD COLUMN target_max_value DECIMAL(12,3) NULL AFTER target_min_value');
+    if ($alterResult === false) {
+        error_log('DB schema migration failed: ' . mysqli_error($conn));
+        die('A system error occurred while updating the database.');
+    }
+}
+
+$targetBoundsBackfill = mysqli_query($conn, "UPDATE HABIT
+    SET target_min_value = CASE WHEN target_direction = 'at_least' THEN target_value ELSE target_min_value END,
+        target_max_value = CASE WHEN target_direction = 'at_most' THEN target_value ELSE target_max_value END
+    WHERE measurement_type <> 'time_of_day'
+      AND target_value IS NOT NULL
+      AND target_min_value IS NULL
+      AND target_max_value IS NULL");
+if ($targetBoundsBackfill === false) {
+    error_log('DB schema migration failed: ' . mysqli_error($conn));
+    die('A system error occurred while updating the database.');
 }
 
 $habitTargetValueColumn = mysqli_query($conn, "SHOW COLUMNS FROM HABIT LIKE 'target_value'");

@@ -25,6 +25,13 @@
     font-size: 14px;
 }
 
+.field-help {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
 .habit-list {
     flex: 1;
     min-width: 280px;

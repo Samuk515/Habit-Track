@@ -20,7 +20,7 @@ $failedLogValues = null;
 // Ownership verified ONCE, here, at the top of the file — every
 // query below trusts this $habitId without re-checking.
 $ownerStmt = mysqli_prepare($conn, 'SELECT HABIT.habit_id, HABIT.habit_name, HABIT.target_unit,
-    HABIT.measurement_type, HABIT.target_value, HABIT.target_direction FROM HABIT
+    HABIT.measurement_type, HABIT.target_value, HABIT.target_min_value, HABIT.target_max_value FROM HABIT
     INNER JOIN CATEGORY ON HABIT.category_id = CATEGORY.category_id
     WHERE HABIT.habit_id = ? AND CATEGORY.user_id = ?');
 mysqli_stmt_bind_param($ownerStmt, 'ii', $habitId, $userId);
@@ -178,7 +178,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         }
                     }
                 }
-                if ($habit['target_value'] !== null
+                if (($habit['target_min_value'] !== null || $habit['target_max_value'] !== null)
                     && $habit['measurement_type'] !== 'time_of_day'
                     && $logValueRaw === '') {
                     $errors[] = 'A value is required for this measured habit.';
@@ -400,12 +400,18 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
       <div class="page-header">
         <h1><?php echo htmlspecialchars($habit['habit_name']); ?> — Subtasks</h1>
       </div>
-      <?php if ($habit['target_value'] !== null): ?>
+      <?php if ($habit['measurement_type'] === 'time_of_day' && $habit['target_value'] !== null): ?>
         <p class="calendar-subtitle">
-          <?php echo $habit['measurement_type'] === 'time_of_day' ? 'Reference time: ' : 'Target: ' . ($habit['target_direction'] === 'at_most' ? '≤ ' : '≥ '); ?><?php echo htmlspecialchars(formatMeasurementTarget($habit['measurement_type'], (float) $habit['target_value'], $habit['target_unit'])); ?>
-          <?php if ($habit['measurement_type'] !== 'time_of_day'): ?>
-            · Today: <?php echo htmlspecialchars(formatMeasurementTarget($habit['measurement_type'], $todayMeasuredTotal, $habit['target_unit'])); ?>
-          <?php endif; ?>
+          Reference time: <?php echo htmlspecialchars(formatMeasurementTarget('time_of_day', (float) $habit['target_value'])); ?>
+        </p>
+      <?php elseif ($habit['target_min_value'] !== null || $habit['target_max_value'] !== null): ?>
+        <p class="calendar-subtitle">
+          Target: <?php echo htmlspecialchars(formatMeasurementBounds(
+              $habit['target_min_value'] !== null ? (float) $habit['target_min_value'] : null,
+              $habit['target_max_value'] !== null ? (float) $habit['target_max_value'] : null,
+              $habit['target_unit']
+          )); ?>
+          · Today: <?php echo htmlspecialchars(formatMeasurementTarget($habit['measurement_type'], $todayMeasuredTotal, $habit['target_unit'])); ?>
         </p>
       <?php endif; ?>
 
@@ -512,7 +518,7 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
           <?php if ($habit['measurement_type'] === 'time_of_day'): ?>
             <div class="field"><input type="time" name="log_value" id="log-subtask-value" required></div>
           <?php else: ?>
-            <div class="field"><input type="number" name="log_value" id="log-subtask-value" step="any" min="<?php echo $habit['measurement_type'] === 'rating' ? '1' : '0'; ?>"<?php echo $habit['measurement_type'] === 'rating' ? ' max="5"' : ($habit['measurement_type'] === 'percentage' ? ' max="100"' : ''); ?><?php echo $habit['target_value'] !== null ? ' required' : ''; ?> placeholder="<?php echo $habit['target_value'] !== null ? 'Value' : 'Value (optional)'; ?>"></div>
+            <div class="field"><input type="number" name="log_value" id="log-subtask-value" step="any" min="<?php echo $habit['measurement_type'] === 'rating' ? '1' : '0'; ?>"<?php echo $habit['measurement_type'] === 'rating' ? ' max="5"' : ($habit['measurement_type'] === 'percentage' ? ' max="100"' : ''); ?><?php echo ($habit['target_min_value'] !== null || $habit['target_max_value'] !== null) ? ' required' : ''; ?> placeholder="<?php echo ($habit['target_min_value'] !== null || $habit['target_max_value'] !== null) ? 'Value' : 'Value (optional)'; ?>"></div>
           <?php endif; ?>
           <?php if ($habit['measurement_type'] !== 'time_of_day'): ?>
             <div class="field"><input type="text" name="log_unit" id="log-subtask-unit" maxlength="30" placeholder="Unit (e.g. kg, minutes, reps)"></div>

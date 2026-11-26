@@ -70,20 +70,69 @@ function formatMeasurementTarget(string $measurementType, ?float $targetValue, ?
     return $value . ($targetUnit ? ' ' . $targetUnit : '');
 }
 
+function formatMeasurementBounds(
+    ?float $minimumValue,
+    ?float $maximumValue,
+    ?string $targetUnit = null
+): string
+{
+    $unit = $targetUnit ? ' ' . $targetUnit : '';
+    if ($minimumValue !== null && $maximumValue !== null) {
+        return formatDecimalValue($minimumValue) . '–' . formatDecimalValue($maximumValue) . $unit;
+    }
+    if ($minimumValue !== null) {
+        return '≥ ' . formatDecimalValue($minimumValue) . $unit;
+    }
+    if ($maximumValue !== null) {
+        return '≤ ' . formatDecimalValue($maximumValue) . $unit;
+    }
+    return '—';
+}
+
 function measurementTargetReached(
-    ?float $targetValue,
+    ?float $minimumValue,
+    ?float $maximumValue,
     float $actualValue,
-    string $measurementType,
-    string $targetDirection = 'at_least'
+    string $measurementType
 ): bool
 {
-    if ($targetValue === null || $measurementType === 'time_of_day') {
+    if (($minimumValue === null && $maximumValue === null) || $measurementType === 'time_of_day') {
         return true;
     }
 
-    return $targetDirection === 'at_most'
-        ? $actualValue <= $targetValue
-        : $actualValue >= $targetValue;
+    return ($minimumValue === null || $actualValue >= $minimumValue)
+        && ($maximumValue === null || $actualValue <= $maximumValue);
+}
+
+function recalculateDirectHabitLogStatuses(mysqli $conn, int $habitId): bool
+{
+    $stmt = mysqli_prepare($conn, "UPDATE HABIT_LOG AS habit_log
+        INNER JOIN HABIT AS tracked_habit ON tracked_habit.habit_id = habit_log.habit_id
+        SET habit_log.status = CASE
+            WHEN tracked_habit.measurement_type = 'time_of_day'
+              OR (tracked_habit.target_min_value IS NULL AND tracked_habit.target_max_value IS NULL)
+              OR (
+                  (tracked_habit.target_min_value IS NULL OR habit_log.value >= tracked_habit.target_min_value)
+                  AND (tracked_habit.target_max_value IS NULL OR habit_log.value <= tracked_habit.target_max_value)
+              )
+            THEN 'done' ELSE 'partial' END
+        WHERE habit_log.habit_id = ?
+          AND habit_log.subtask_id IS NULL
+          AND habit_log.value IS NOT NULL
+          AND habit_log.status IN ('done', 'partial')");
+    if (!$stmt) {
+        error_log('Habit log status refresh prepare failed: ' . mysqli_error($conn));
+        return false;
+    }
+
+    mysqli_stmt_bind_param($stmt, 'i', $habitId);
+    $ok = mysqli_stmt_execute($stmt);
+    if (!$ok) {
+        error_log('Habit log status refresh failed: ' . mysqli_stmt_error($stmt));
+    }
+    mysqli_stmt_close($stmt);
+
+    return $ok;
 }
 
 function computeStreak(array $logDates, string $targetType, string $now = 'today'): array
@@ -219,24 +268,27 @@ function calculateAndSaveStreak(mysqli $conn, int $habitId): void
                     )
               )
               AND (
-                  tracked_habit.target_value IS NULL
+                  (tracked_habit.target_min_value IS NULL AND tracked_habit.target_max_value IS NULL)
                   OR tracked_habit.measurement_type = 'time_of_day'
                   OR (
-                      SELECT COALESCE(SUM(measured_log.value), 0)
-                      FROM HABIT_LOG AS measured_log
-                      WHERE measured_log.habit_id = parent_log.habit_id
-                        AND measured_log.log_date = parent_log.log_date
-                        AND measured_log.subtask_id IS NOT NULL
-                        AND measured_log.status = 'done'
-                  ) >= tracked_habit.target_value AND tracked_habit.target_direction = 'at_least'
-                  OR (
-                      SELECT COALESCE(SUM(measured_log.value), 0)
-                      FROM HABIT_LOG AS measured_log
-                      WHERE measured_log.habit_id = parent_log.habit_id
-                        AND measured_log.log_date = parent_log.log_date
-                        AND measured_log.subtask_id IS NOT NULL
-                        AND measured_log.status = 'done'
-                  ) <= tracked_habit.target_value AND tracked_habit.target_direction = 'at_most'
+                      (tracked_habit.target_min_value IS NULL OR (
+                          SELECT COALESCE(SUM(measured_log.value), 0)
+                          FROM HABIT_LOG AS measured_log
+                          WHERE measured_log.habit_id = parent_log.habit_id
+                            AND measured_log.log_date = parent_log.log_date
+                            AND measured_log.subtask_id IS NOT NULL
+                            AND measured_log.status = 'done'
+                      ) >= tracked_habit.target_min_value)
+                      AND
+                      (tracked_habit.target_max_value IS NULL OR (
+                          SELECT COALESCE(SUM(measured_log.value), 0)
+                          FROM HABIT_LOG AS measured_log
+                          WHERE measured_log.habit_id = parent_log.habit_id
+                            AND measured_log.log_date = parent_log.log_date
+                            AND measured_log.subtask_id IS NOT NULL
+                            AND measured_log.status = 'done'
+                      ) <= tracked_habit.target_max_value)
+                  )
               )
             )
           )

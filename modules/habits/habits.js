@@ -5,17 +5,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const TIME_TYPES = ['time_of_day'];
 
     const PLACEHOLDERS = {
-        count: 'Target count',
-        duration: 'Target duration (minutes)',
-        weight: 'Target weight (kg)',
-        distance: 'Target distance (km)',
-        rating: 'Target rating (1–5)',
-        percentage: 'Target percentage (0–100)',
-        steps: 'Target steps',
-        custom: 'Target value',
-        money: 'Target amount (Rs.)',
-        score: 'Target score',
-        volume: 'Target volume (ml)',
+        count: 'count',
+        duration: 'duration',
+        weight: 'weight (kg)',
+        distance: 'distance (km)',
+        rating: 'rating (1–5)',
+        percentage: 'percentage (0–100)',
+        steps: 'steps',
+        custom: 'value',
+        money: 'amount (Rs.)',
+        score: 'score',
+        volume: 'volume (ml)',
     };
 
     // querySelectorAll matters here: the Add form and an open Edit
@@ -23,42 +23,56 @@ document.addEventListener('DOMContentLoaded', () => {
     // needs to control both independently.
     document.querySelectorAll('.measurement-select').forEach((select) => {
         const form = select.closest('form');
-        const wrapper = form ? form.querySelector('.target-value-field') : null;
-        const input = wrapper ? wrapper.querySelector('input[name="target_value"]') : null;
+        const referenceWrapper = form ? form.querySelector('.target-value-field') : null;
+        const referenceInput = referenceWrapper ? referenceWrapper.querySelector('input[name="target_value"]') : null;
+        const minimumWrapper = form ? form.querySelector('.target-min-value-field') : null;
+        const minimumInput = minimumWrapper ? minimumWrapper.querySelector('input[name="target_min_value"]') : null;
+        const maximumWrapper = form ? form.querySelector('.target-max-value-field') : null;
+        const maximumInput = maximumWrapper ? maximumWrapper.querySelector('input[name="target_max_value"]') : null;
         const unitWrapper = form ? form.querySelector('.target-unit-field') : null;
-        const directionWrapper = form ? form.querySelector('.target-direction-field') : null;
-        if (!wrapper || !input || !unitWrapper || !directionWrapper) return;
+        const boundsHelp = form ? form.querySelector('.target-bounds-help') : null;
+        if (!referenceWrapper || !referenceInput || !minimumWrapper || !minimumInput
+            || !maximumWrapper || !maximumInput || !unitWrapper) return;
 
         const update = () => {
             const type = select.value;
 
             if (NO_TARGET_TYPES.includes(type)) {
-                wrapper.style.display = 'none';
+                referenceWrapper.style.display = 'none';
+                minimumWrapper.style.display = 'none';
+                maximumWrapper.style.display = 'none';
                 unitWrapper.style.display = 'none';
-                directionWrapper.style.display = 'none';
+                if (boundsHelp) boundsHelp.style.display = 'none';
                 return;
             }
-            wrapper.style.display = 'block';
-            directionWrapper.style.display = 'block';
 
             if (TIME_TYPES.includes(type)) {
-                input.type = 'time';
-                input.placeholder = '';
+                referenceWrapper.style.display = 'block';
+                referenceInput.type = 'time';
+                minimumWrapper.style.display = 'none';
+                maximumWrapper.style.display = 'none';
                 unitWrapper.style.display = 'none';
-                directionWrapper.style.display = 'none';
+                if (boundsHelp) boundsHelp.style.display = 'none';
             } else {
-                input.type = 'number';
-                input.placeholder = PLACEHOLDERS[type] || 'Target value';
-                input.min = type === 'rating' ? '1' : '0';
+                referenceWrapper.style.display = 'none';
+                minimumWrapper.style.display = 'block';
+                maximumWrapper.style.display = 'block';
+                minimumInput.placeholder = `Minimum ${PLACEHOLDERS[type] || 'value'} (optional)`;
+                maximumInput.placeholder = `Maximum ${PLACEHOLDERS[type] || 'value'} (optional)`;
+                minimumInput.min = type === 'rating' ? '1' : '0';
+                maximumInput.min = type === 'rating' ? '1' : '0';
                 if (type === 'rating') {
-                    input.max = '5';
+                    minimumInput.max = '5';
+                    maximumInput.max = '5';
                 } else if (type === 'percentage') {
-                    input.max = '100';
+                    minimumInput.max = '100';
+                    maximumInput.max = '100';
                 } else {
-                    input.removeAttribute('max');
+                    minimumInput.removeAttribute('max');
+                    maximumInput.removeAttribute('max');
                 }
                 unitWrapper.style.display = 'block';
-                directionWrapper.style.display = 'block';
+                if (boundsHelp) boundsHelp.style.display = 'block';
             }
         };
 
