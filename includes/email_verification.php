@@ -78,7 +78,6 @@ function sendVerificationEmail(string $email, string $name, string $token, strin
         return true;
     } catch (Exception $exception) {
         error_log('Verification email failed: ' . $exception->getMessage());
-        error_log('Verification link for ' . $email . ': ' . $verificationUrl);
         return false;
     }
 }

@@ -4,6 +4,7 @@ require __DIR__ . '/../../includes/auth.php';
 requireLogin();
 require __DIR__ . '/../../includes/functions.php';
 require __DIR__ . '/../../includes/db.php';
+require __DIR__ . '/../../includes/csrf.php';
 
 $userId = (int) $_SESSION['user_id'];
 $errors = [];
@@ -34,6 +35,8 @@ if (!$habit) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireValidCsrfToken();
+
     $action = $_POST['action'] ?? '';
 
     if ($action === 'add' || $action === 'update') {
@@ -392,7 +395,10 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
       <a href="../calendar/calendar.php" class="nav-item">Calendar</a>
       <a href="../settings/settings.php" class="nav-item">Settings</a>
       <div class="sidebar-footer">
-        <a href="../auth/logout.php" class="nav-item">Logout</a>
+        <form method="POST" action="../auth/logout.php" class="logout-form">
+          <?php echo csrfTokenInput(); ?>
+          <button type="submit" class="nav-item">Logout</button>
+        </form>
       </div>
     </div>
     <div class="main-content">
@@ -421,6 +427,7 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
 
       <div class="auth-card subtask-form-card">
         <form method="POST" action="subtasks.php?habit_id=<?php echo $habitId; ?>">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="add">
           <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
 
@@ -466,18 +473,21 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
                   <button type="button" class="btn-log" onclick="openLogSubtaskDialog(<?php echo (int) $s['subtask_id']; ?>)">Log</button>
                   <button type="button" class="btn-edit" onclick="openEditSubtaskDialog(<?php echo (int) $s['subtask_id']; ?>)">Edit</button>
                   <form method="POST" action="subtasks.php?habit_id=<?php echo $habitId; ?>" class="reorder-form">
+                    <?php echo csrfTokenInput(); ?>
                     <input type="hidden" name="action" value="move_up">
                     <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
                     <input type="hidden" name="subtask_id" value="<?php echo $s['subtask_id']; ?>">
                     <button type="submit" class="btn-reorder" aria-label="Move up">▲</button>
                   </form>
                   <form method="POST" action="subtasks.php?habit_id=<?php echo $habitId; ?>" class="reorder-form">
+                    <?php echo csrfTokenInput(); ?>
                     <input type="hidden" name="action" value="move_down">
                     <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
                     <input type="hidden" name="subtask_id" value="<?php echo $s['subtask_id']; ?>">
                     <button type="submit" class="btn-reorder" aria-label="Move down">▼</button>
                   </form>
                   <form method="POST" action="subtasks.php?habit_id=<?php echo $habitId; ?>" style="display:inline;">
+                    <?php echo csrfTokenInput(); ?>
                     <input type="hidden" name="action" value="delete">
                     <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
                     <input type="hidden" name="subtask_id" value="<?php echo $s['subtask_id']; ?>">
@@ -493,6 +503,7 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
       <!-- Edit dialog -->
       <div id="edit-subtask-dialog" title="Edit Subtask" style="display:none;">
         <form method="POST" action="subtasks.php?habit_id=<?php echo $habitId; ?>" id="edit-subtask-form">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="update">
           <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
           <input type="hidden" name="subtask_id" id="edit-subtask-id">
@@ -511,6 +522,7 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
       <!-- Log dialog -->
       <div id="log-subtask-dialog" title="Log Today" style="display:none;">
         <form method="POST" action="subtasks.php?habit_id=<?php echo $habitId; ?>" id="log-subtask-form">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="log_completion">
           <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
           <input type="hidden" name="subtask_id" id="log-subtask-id">
@@ -527,6 +539,7 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
           <button type="submit" class="btn-primary">Save log</button>
         </form>
         <form method="POST" action="subtasks.php?habit_id=<?php echo $habitId; ?>" id="clear-log-form" style="display:none;">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="clear_log">
           <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
           <input type="hidden" name="subtask_id" id="clear-log-subtask-id">
@@ -548,5 +561,6 @@ $subtasksForJs = array_map(function ($s) use ($todayLogsBySubtask, $habit) {
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="/assets/js/confirm-delete.js"></script>
   <script src="subtasks-datatable.js"></script>
+  <script src="/assets/js/reminder-notifications.js"></script>
 </body>
 </html>

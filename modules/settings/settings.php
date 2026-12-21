@@ -9,13 +9,18 @@ $userId = (int) $_SESSION['user_id'];
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireValidCsrfToken();
+
     $action = $_POST['action'] ?? '';
 
     if ($action === 'update_name') {
-        $name = trim($_POST['name'] ?? '');
+        $nameInput = $_POST['name'] ?? '';
+        $name = is_string($nameInput) ? trim($nameInput) : '';
 
         if ($name === '') {
             $errors[] = 'Name is required.';
+        } elseif (strlen($name) > 100) {
+            $errors[] = 'Name must be 100 bytes or fewer.';
         }
 
         if (empty($errors)) {
@@ -32,9 +37,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'add_secondary_email') {
-        $secondaryEmail = trim($_POST['secondary_email'] ?? '');
+        $secondaryEmailInput = $_POST['secondary_email'] ?? '';
+        $secondaryEmail = is_string($secondaryEmailInput) ? trim($secondaryEmailInput) : '';
 
-        if (!filter_var($secondaryEmail, FILTER_VALIDATE_EMAIL)) {
+        if (strlen($secondaryEmail) > 150 || !filter_var($secondaryEmail, FILTER_VALIDATE_EMAIL)) {
             $errors[] = 'Please enter a valid email address.';
         }
 
@@ -102,9 +108,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       }
 
     if ($action === 'change_password') {
-        $currentPassword = $_POST['current_password'] ?? '';
-        $newPassword = $_POST['new_password'] ?? '';
-        $confirmPassword = $_POST['confirm_password'] ?? '';
+        $currentPasswordInput = $_POST['current_password'] ?? '';
+        $newPasswordInput = $_POST['new_password'] ?? '';
+        $confirmPasswordInput = $_POST['confirm_password'] ?? '';
+        $currentPassword = is_string($currentPasswordInput) ? $currentPasswordInput : '';
+        $newPassword = is_string($newPasswordInput) ? $newPasswordInput : '';
+        $confirmPassword = is_string($confirmPasswordInput) ? $confirmPasswordInput : '';
 
         $userStmt = mysqli_prepare($conn, 'SELECT password FROM USER WHERE user_id = ?');
         mysqli_stmt_bind_param($userStmt, 'i', $userId);
@@ -116,8 +125,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$userRow || !password_verify($currentPassword, $userRow['password'])) {
             $errors[] = 'Current password is incorrect.';
         }
-        if (strlen($newPassword) < 8) {
-            $errors[] = 'New password must be at least 8 characters.';
+        if (strlen($newPassword) < 8 || strlen($newPassword) > 72) {
+            $errors[] = 'New password must be between 8 and 72 bytes.';
         }
         if ($newPassword !== $confirmPassword) {
             $errors[] = 'New passwords do not match.';
@@ -148,7 +157,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'deactivate_account') {
-        $currentPassword = $_POST['deactivate_password'] ?? '';
+        $currentPasswordInput = $_POST['deactivate_password'] ?? '';
+        $currentPassword = is_string($currentPasswordInput) ? $currentPasswordInput : '';
 
         if (!verifyCsrfToken($_POST['csrf_token'] ?? null)) {
             $errors[] = 'Your session expired. Please reload the page and try again.';
@@ -242,7 +252,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$userStmt = mysqli_prepare($conn, 'SELECT name, email, secondary_email, email_verified_at FROM USER WHERE user_id = ?');
+$userStmt = mysqli_prepare($conn, 'SELECT name, email, secondary_email, email_verified_at, notifications_enabled FROM USER WHERE user_id = ?');
 mysqli_stmt_bind_param($userStmt, 'i', $userId);
 mysqli_stmt_execute($userStmt);
 $userResult = mysqli_stmt_get_result($userStmt);
@@ -267,7 +277,10 @@ mysqli_stmt_close($userStmt);
       <a href="../calendar/calendar.php" class="nav-item">Calendar</a>
       <a href="settings.php" class="nav-item active">Settings</a>
       <div class="sidebar-footer">
-        <a href="../auth/logout.php" class="nav-item">Logout</a>
+        <form method="POST" action="../auth/logout.php" class="logout-form">
+          <?php echo csrfTokenInput(); ?>
+          <button type="submit" class="nav-item">Logout</button>
+        </form>
       </div>
     </div>
     <div class="main-content">
@@ -281,10 +294,11 @@ mysqli_stmt_close($userStmt);
         <h2 class="section-heading">Profile</h2>
         <div class="auth-card settings-card">
           <form method="POST" action="settings.php">
+            <?php echo csrfTokenInput(); ?>
             <input type="hidden" name="action" value="update_name">
             <div class="field">
               <label class="settings-label">Name</label>
-              <input type="text" name="name" value="<?php echo htmlspecialchars($user['name']); ?>" required>
+              <input type="text" name="name" value="<?php echo htmlspecialchars($user['name']); ?>" maxlength="100" required>
             </div>
             <button type="submit" class="btn-primary">Save name</button>
           </form>
@@ -305,17 +319,37 @@ mysqli_stmt_close($userStmt);
           <?php if (!empty($user['secondary_email'])): ?>
             <p class="settings-current-value">Secondary: <?php echo htmlspecialchars($user['secondary_email']); ?></p>
             <form method="POST" action="settings.php" class="inline-form">
+              <?php echo csrfTokenInput(); ?>
               <input type="hidden" name="action" value="make_secondary_primary">
               <button type="submit" class="btn-secondary">Make secondary primary</button>
             </form>
           <?php endif; ?>
           <form method="POST" action="settings.php">
+            <?php echo csrfTokenInput(); ?>
             <input type="hidden" name="action" value="add_secondary_email">
             <div class="field">
               <label class="settings-label">Secondary email</label>
-              <input type="email" name="secondary_email" value="<?php echo htmlspecialchars($user['secondary_email'] ?? ''); ?>" required>
+              <input type="email" name="secondary_email" value="<?php echo htmlspecialchars($user['secondary_email'] ?? ''); ?>" maxlength="150" required>
             </div>
             <button type="submit" class="btn-primary">Save secondary email</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <h2 class="section-heading">Reminder notifications</h2>
+        <div class="auth-card settings-card">
+          <form method="POST" action="settings.php">
+            <?php echo csrfTokenInput(); ?>
+            <input type="hidden" name="action" value="update_preferences">
+            <div class="field">
+              <label class="settings-label">
+                <input type="checkbox" name="notifications_enabled" value="1" <?php echo !empty($user['notifications_enabled']) ? 'checked' : ''; ?>>
+                Enable reminder notifications on this account
+              </label>
+            </div>
+            <p class="settings-hint">Turning this off pauses reminders while Habit Track is open.</p>
+            <button type="submit" class="btn-primary">Save notification settings</button>
           </form>
         </div>
       </div>
@@ -324,6 +358,7 @@ mysqli_stmt_close($userStmt);
         <h2 class="section-heading">Change Password</h2>
         <div class="auth-card settings-card">
           <form method="POST" action="settings.php">
+            <?php echo csrfTokenInput(); ?>
             <input type="hidden" name="action" value="change_password">
             <div class="field">
               <label class="settings-label">Current password</label>
@@ -331,11 +366,11 @@ mysqli_stmt_close($userStmt);
             </div>
             <div class="field">
               <label class="settings-label">New password</label>
-              <input type="password" name="new_password" required minlength="8">
+              <input type="password" name="new_password" required minlength="8" maxlength="72">
             </div>
             <div class="field">
               <label class="settings-label">Confirm new password</label>
-              <input type="password" name="confirm_password" required minlength="8">
+              <input type="password" name="confirm_password" required minlength="8" maxlength="72">
             </div>
             <button type="submit" class="btn-primary">Change password</button>
           </form>
@@ -348,7 +383,7 @@ mysqli_stmt_close($userStmt);
           <p class="settings-hint">This permanently deletes your account, habits, logs, reminders, and calendar activity.</p>
           <form method="POST" action="settings.php" onsubmit="return confirm('Deactivate your account? This cannot be undone.');">
             <input type="hidden" name="action" value="deactivate_account">
-            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(generateCsrfToken()); ?>">
+            <?php echo csrfTokenInput(); ?>
             <div class="field">
               <label class="settings-label" for="deactivate_password">Current password</label>
               <input type="password" name="deactivate_password" id="deactivate_password" required>
@@ -364,5 +399,6 @@ mysqli_stmt_close($userStmt);
   <script>window.SERVER_ERRORS = <?php echo json_encode($errors, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;</script>
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="/assets/js/toast.js"></script>
+  <script src="/assets/js/reminder-notifications.js"></script>
 </body>
 </html>

@@ -4,6 +4,7 @@ require __DIR__ . '/../../includes/auth.php';
 requireLogin();
 require __DIR__ . '/../../includes/functions.php';
 require __DIR__ . '/../../includes/db.php';
+require __DIR__ . '/../../includes/csrf.php';
 
 $userId = (int) $_SESSION['user_id'];
 $errors = [];
@@ -31,6 +32,7 @@ if ($habit['habit_nature'] !== 'bad') {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireValidCsrfToken();
 
     $action = $_POST['action'] ?? '';
 
@@ -119,7 +121,10 @@ mysqli_stmt_close($progressStmt);
       <a href="../calendar/calendar.php" class="nav-item">Calendar</a>
       <a href="../settings/settings.php" class="nav-item">Settings</a>
       <div class="sidebar-footer">
-        <a href="../auth/logout.php" class="nav-item">Logout</a>
+        <form method="POST" action="../auth/logout.php" class="logout-form">
+          <?php echo csrfTokenInput(); ?>
+          <button type="submit" class="nav-item">Logout</button>
+        </form>
       </div>
     </div>
     <div class="main-content">
@@ -134,6 +139,7 @@ mysqli_stmt_close($progressStmt);
 
       <div class="auth-card progress-form-card">
         <form method="POST" action="bad-habit-progress.php?habit_id=<?php echo $habitId; ?>">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="add">
           <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
 
@@ -161,6 +167,7 @@ mysqli_stmt_close($progressStmt);
                 <?php endif; ?>
               </div>
               <form method="POST" action="bad-habit-progress.php?habit_id=<?php echo $habitId; ?>">
+                <?php echo csrfTokenInput(); ?>
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="habit_id" value="<?php echo $habitId; ?>">
                 <input type="hidden" name="occurrence_id" value="<?php echo $p['occurrence_id']; ?>">
@@ -172,5 +179,6 @@ mysqli_stmt_close($progressStmt);
       <?php endif; ?>
     </div>
   </div>
+  <script src="/assets/js/reminder-notifications.js"></script>
 </body>
 </html>

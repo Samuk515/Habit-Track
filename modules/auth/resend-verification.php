@@ -1,13 +1,17 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../../includes/db.php';
+require_once __DIR__ . '/../../includes/csrf.php';
 require_once __DIR__ . '/../../includes/email_verification.php';
 
-$email = trim($_POST['email'] ?? $_GET['email'] ?? '');
+$emailInput = $_POST['email'] ?? $_GET['email'] ?? '';
+$email = is_string($emailInput) ? trim($emailInput) : '';
 $message = '';
 $errors = [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireValidCsrfToken();
+
     if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $errors[] = 'Please enter a valid email address.';
     } else {
@@ -56,8 +60,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php endif; ?>
 
         <form method="POST" action="resend-verification.php" novalidate>
+            <?= csrfTokenInput() ?>
             <label for="email">Email</label>
-            <input type="email" id="email" name="email" value="<?= htmlspecialchars($email) ?>" required>
+            <input type="email" id="email" name="email" value="<?= htmlspecialchars($email) ?>" maxlength="150" required>
 
             <button type="submit" class="btn-submit">Send verification email</button>
         </form>

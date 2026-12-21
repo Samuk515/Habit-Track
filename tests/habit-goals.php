@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
 require __DIR__ . '/../includes/functions.php';
 
 $cases = [
@@ -46,10 +51,10 @@ if (measurementTargetReached(5.0, null, 4.5, 'count')
     throw new RuntimeException('Measured check-ins must fall within configured target bounds.');
 }
 
-if (formatMeasurementBounds(7.0, 8.0, 'hours') !== '7–8 hours'
-    || formatMeasurementBounds(7.0, null, 'hours') !== '≥ 7 hours'
-    || formatMeasurementBounds(null, 8.0, 'hours') !== '≤ 8 hours') {
-    throw new RuntimeException('Target boundaries must format as a range or one-sided limit.');
+if (formatMeasurementBounds(7.0, 8.0, 'hours') !== 'Between 7 and 8 hours'
+    || formatMeasurementBounds(7.0, null, 'hours') !== 'At least 7 hours'
+    || formatMeasurementBounds(null, 8.0, 'hours') !== 'No more than 8 hours') {
+    throw new RuntimeException('Target boundaries must format in plain language.');
 }
 
 echo "Habit goal tests passed.\n";

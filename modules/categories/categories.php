@@ -4,6 +4,7 @@ require __DIR__ . '/../../includes/auth.php';
 requireLogin();
 require __DIR__ . '/../../includes/functions.php';
 require __DIR__ . '/../../includes/db.php';
+require __DIR__ . '/../../includes/csrf.php';
 
 $errors = [];
 $userId = (int) $_SESSION['user_id'];
@@ -14,6 +15,7 @@ $failedEditCategoryId = null;
 $failedEditValues = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireValidCsrfToken();
 
     $action = $_POST['action'] ?? '';
 
@@ -198,7 +200,10 @@ $categoriesForJs = array_map(function ($c) {
       <a href="../calendar/calendar.php" class="nav-item">Calendar</a>
       <a href="../settings/settings.php" class="nav-item">Settings</a>
       <div class="sidebar-footer">
-        <a href="../auth/logout.php" class="nav-item">Logout</a>
+        <form method="POST" action="../auth/logout.php" class="logout-form">
+          <?php echo csrfTokenInput(); ?>
+          <button type="submit" class="nav-item">Logout</button>
+        </form>
       </div>
     </div>
     <div class="main-content">
@@ -210,6 +215,7 @@ $categoriesForJs = array_map(function ($c) {
 
       <div class="auth-card category-form-card">
         <form method="POST" action="categories.php">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="add">
           <div class="field"><input type="text" name="category_name" placeholder="Category name" required></div>
           <div class="field"><input type="text" name="description" placeholder="Description (optional)"></div>
@@ -243,6 +249,7 @@ $categoriesForJs = array_map(function ($c) {
                 <td class="actions-cell">
                   <button type="button" class="btn-edit" onclick="openEditCategoryDialog(<?php echo (int) $cat['category_id']; ?>)">Edit</button>
                   <form method="POST" action="categories.php" style="display:inline;">
+                    <?php echo csrfTokenInput(); ?>
                     <input type="hidden" name="action" value="delete">
                     <input type="hidden" name="category_id" value="<?php echo $cat['category_id']; ?>">
                     <button type="button" class="btn-delete" data-confirm-message="<?php echo htmlspecialchars($confirmMsg); ?>">Delete</button>
@@ -258,6 +265,7 @@ $categoriesForJs = array_map(function ($c) {
            never has to reason about an irregular row. -->
       <div id="edit-category-dialog" title="Edit Category" style="display:none;">
         <form method="POST" action="categories.php" id="edit-category-form">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="update">
           <input type="hidden" name="category_id" id="edit-category-id">
 
@@ -281,5 +289,6 @@ $categoriesForJs = array_map(function ($c) {
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="/assets/js/confirm-delete.js"></script>
   <script src="categories-datatable.js"></script>
+  <script src="/assets/js/reminder-notifications.js"></script>
 </body>
 </html>

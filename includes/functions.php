@@ -78,13 +78,13 @@ function formatMeasurementBounds(
 {
     $unit = $targetUnit ? ' ' . $targetUnit : '';
     if ($minimumValue !== null && $maximumValue !== null) {
-        return formatDecimalValue($minimumValue) . '–' . formatDecimalValue($maximumValue) . $unit;
+        return 'Between ' . formatDecimalValue($minimumValue) . ' and ' . formatDecimalValue($maximumValue) . $unit;
     }
     if ($minimumValue !== null) {
-        return '≥ ' . formatDecimalValue($minimumValue) . $unit;
+        return 'At least ' . formatDecimalValue($minimumValue) . $unit;
     }
     if ($maximumValue !== null) {
-        return '≤ ' . formatDecimalValue($maximumValue) . $unit;
+        return 'No more than ' . formatDecimalValue($maximumValue) . $unit;
     }
     return '—';
 }

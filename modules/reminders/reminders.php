@@ -3,16 +3,10 @@ declare(strict_types=1);
 require __DIR__ . '/../../includes/auth.php';
 requireLogin();
 require __DIR__ . '/../../includes/db.php';
+require __DIR__ . '/../../includes/csrf.php';
 
 $userId = (int) $_SESSION['user_id'];
 
-$prefStmt = mysqli_prepare($conn, 'SELECT notifications_enabled FROM USER WHERE user_id = ?');
-mysqli_stmt_bind_param($prefStmt, 'i', $userId);
-mysqli_stmt_execute($prefStmt);
-$prefResult = mysqli_stmt_get_result($prefStmt);
-$prefRow = mysqli_fetch_assoc($prefResult);
-mysqli_stmt_close($prefStmt);
-$notificationsEnabled = $prefRow ? (bool) $prefRow['notifications_enabled'] : true;
 $errors = [];
 $weekdayNames = [1 => 'Monday', 2 => 'Tuesday', 3 => 'Wednesday', 4 => 'Thursday', 5 => 'Friday', 6 => 'Saturday', 7 => 'Sunday'];
 
@@ -29,6 +23,8 @@ $subtaskOptions = mysqli_fetch_all($subtaskOptResult, MYSQLI_ASSOC);
 mysqli_stmt_close($subtaskOptStmt);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireValidCsrfToken();
+
     $action = $_POST['action'] ?? '';
 
     if ($action === 'add') {
@@ -165,6 +161,8 @@ mysqli_stmt_close($reminderStmt);
 <!DOCTYPE html>
 <html>
 <head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Reminders — Habit Track</title>
   <link rel="stylesheet" href="/assets/css/style.css">
   <link rel="stylesheet" href="reminders.css?v=20260801-3">
@@ -180,7 +178,10 @@ mysqli_stmt_close($reminderStmt);
       <a href="../calendar/calendar.php" class="nav-item">Calendar</a>
       <a href="../settings/settings.php" class="nav-item">Settings</a>
       <div class="sidebar-footer">
-        <a href="../auth/logout.php" class="nav-item">Logout</a>
+        <form method="POST" action="../auth/logout.php" class="logout-form">
+          <?php echo csrfTokenInput(); ?>
+          <button type="submit" class="nav-item">Logout</button>
+        </form>
       </div>
     </div>
     <div class="main-content">
@@ -190,7 +191,7 @@ mysqli_stmt_close($reminderStmt);
         <button type="button" id="enable-notifications-btn" class="btn-notify">🔔 Enable notifications</button>
         <span id="notification-status" class="notification-status"></span>
       </div>
-      <p class="notification-status">Keep this page open around the reminder time; browser notifications are not delivered while the app is closed.</p>
+      <p class="notification-status">Here you can manage your reminders.</p>
 
       <?php foreach ($errors as $err): ?>
         <div class="error-box"><?php echo htmlspecialchars($err); ?></div>
@@ -198,6 +199,7 @@ mysqli_stmt_close($reminderStmt);
 
       <div class="auth-card reminder-form-card">
         <form method="POST" action="reminders.php">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="add">
 
           <div class="field">
@@ -268,11 +270,13 @@ mysqli_stmt_close($reminderStmt);
               </div>
               <div class="reminder-actions">
                 <form method="POST" action="reminders.php">
+                  <?php echo csrfTokenInput(); ?>
                   <input type="hidden" name="action" value="toggle_active">
                   <input type="hidden" name="reminder_id" value="<?php echo $r['reminder_id']; ?>">
                   <button type="submit" class="btn-toggle"><?php echo $r['is_active'] ? 'Pause' : 'Resume'; ?></button>
                 </form>
                 <form method="POST" action="reminders.php">
+                  <?php echo csrfTokenInput(); ?>
                   <input type="hidden" name="action" value="delete">
                   <input type="hidden" name="reminder_id" value="<?php echo $r['reminder_id']; ?>">
                   <button type="button" class="btn-delete" data-confirm-message="Delete this reminder? This cannot be undone.">Delete</button>
@@ -284,30 +288,10 @@ mysqli_stmt_close($reminderStmt);
       <?php endif; ?>
     </div>
   </div>
-  <script>
-    window.NOTIFICATIONS_ENABLED = <?php echo $notificationsEnabled ? 'true' : 'false'; ?>;
-    window.ACTIVE_REMINDERS = <?php
-        $activeRemindersForJs = [];
-        foreach ($reminders as $r) {
-            if (!$r['is_active']) {
-                continue;
-            }
-            $isExtraJs = $r['subtask_id'] === null;
-            $activeRemindersForJs[] = [
-                'id' => (int) $r['reminder_id'],
-                'time' => substr($r['reminder_time'], 0, 5),
-                'label' => $isExtraJs ? $r['label'] : ($r['habit_name'] . ' — ' . $r['subtask_name']),
-                'type' => $r['reminder_type'],
-                'date' => $r['once_date'],
-                'weekday' => $r['weekly_day'] !== null ? (int) $r['weekly_day'] : null,
-            ];
-        }
-        echo json_encode($activeRemindersForJs, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
-    ?>;
-  </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.5.1/jquery.min.js" integrity="sha512-bLT0Qm9VnAYZDflyKcBaQ2gg0hSYNQrJ8RilYldYQ1FxQYoCLtUjuuRuZo+fjqhx/qtq/1itJ0C2ejDxltZVFg==" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="/assets/js/confirm-delete.js"></script>
   <script src="reminders.js"></script>
+  <script src="/assets/js/reminder-notifications.js"></script>
 </body>
 </html>

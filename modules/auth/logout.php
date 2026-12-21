@@ -1,6 +1,14 @@
 <?php
 declare(strict_types=1);
 require_once '../../includes/auth.php';
+require_once '../../includes/csrf.php';
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    exit('Method not allowed.');
+}
+requireValidCsrfToken();
 
 // Wipe session data
 $_SESSION = [];

@@ -21,10 +21,9 @@ Habit Track lets users organize habits into categories, break habits into indepe
 ## Features
 
 ### Implemented
-- Secure user registration (CSRF protection, input validation, password hashing)
+- Registration and login with CSRF protection, input validation, and password hashing
 - Email verification for new accounts with Gmail/SMTP delivery, verification links, and six-digit OTP fallback
-- Secure login (session-based auth, generic error messaging, session regeneration)
-- Logout with full session and cookie cleanup
+- Session-based authentication with generic login errors, session regeneration, and POST-only logout
 - Session-protected dashboard with habit overview and streak display
 - Category CRUD with pagination and cascading deletes
 - Habit CRUD with measurement types, decimal minimum/maximum targets, optional units, and daily/twice-weekly/weekly goals
@@ -35,7 +34,7 @@ Habit Track lets users organize habits into categories, break habits into indepe
 - Bad-habit occurrence tracking with value, unit, and notes, separate from positive check-ins
 - Week-over-week progress feedback for good habits and occurrence reductions, keeping behavior tracking separate and non-judgmental
 - Reminders linked to subtasks or standalone (one-time date, daily, or selected weekday) with pause/resume
-- Browser notifications while the Reminders page is open and permission is granted
+- In-page alerts and optional browser notifications while a Habit Track page is open
 - Calendar auto-populated from subtask activity with month grid and activity log
 
 ## Database Design
@@ -52,11 +51,11 @@ The current relational schema includes the following entities:
 | HABIT_LOG | Habit-level and per-subtask completion records |
 | STREAK | Auto-calculated current and longest streak per habit |
 | BAD_HABIT_OCCURRENCE | Individual bad-habit events, never counted as completed habits |
-| Bad_Habit_Progress | Legacy import source; migrated rows are removed after copying |
+| Bad_Habit_Progress | Legacy table retained for existing installations; current tracking uses `BAD_HABIT_OCCURRENCE` |
 | REMINDER | User-owned reminders optionally linked to subtasks |
 | CALENDAR_EVENT | Calendar entries auto-generated from subtask activity |
 
-The startup migration preserves existing habit logs, moves existing bad-habit progress into the separate occurrence table, and carries existing minimum/maximum targets forward when adding range support. Weekly and twice-weekly dashboard scores are normalized to their target frequency; monthly weekly-frequency goals use a 30-day average.
+`sql/schema.sql` contains the database structure and is loaded automatically when Docker creates a new database volume. It does not update an existing database; back up existing data before making schema changes. Weekly and twice-weekly dashboard scores are normalized to their target frequency; monthly weekly-frequency goals use a 30-day average.
 
 Numeric habit targets can have a minimum, a maximum, or both; a check-in meets a two-sided target only when it falls within the inclusive range. For example, sleep can be tracked within a user-chosen range such as 7–8 hours, while screen time can use a maximum. Time-of-day targets remain references because the app cannot determine whether earlier or later is better for a particular habit.
 
@@ -64,7 +63,7 @@ Use an `at least` target for habits to build and an `at most` target for habits 
 
 For measured habits with subtasks, each logged subtask needs a numeric value so the app can evaluate the combined target accurately.
 
-Reminder notifications currently run in the browser while the Reminders page is open. They are not delivered when the browser or page is closed.
+Reminders are checked while a Habit Track page is open. Allow browser notifications on the Reminders page to show desktop alerts; an in-page alert is also displayed.
 
 ## Project Structure
 
@@ -94,9 +93,9 @@ habit-track/
 │   │   ├── resend-verification.php
 │   │   └── verify-email.php
 │   ├── calendar/
-│   │   ├── Calendar.php
-│   │   ├── Calendar.css
-│   │   └── Calendar.js
+│   │   ├── calendar.php
+│   │   ├── calendar.css
+│   │   └── calendar.js
 │   ├── categories/
 │   │   ├── categories.php
 │   │   └── categories.css
@@ -112,6 +111,7 @@ habit-track/
 │   │   └── bad-habit-progress.css
 │   ├── reminders/
 │   │   ├── reminders.php
+│   │   ├── reminders-feed.php
 │   │   └── reminders.css
 │   └── subtasks/
 │       ├── subtasks.php
@@ -137,7 +137,6 @@ Prerequisites: [Docker Desktop](https://docs.docker.com/get-docker/) with Docker
    docker compose up --build
    ```
 
-   On an existing database, the application applies additive/compatible schema migrations at startup. Back up the database before upgrading.
 3. Open the application at <http://localhost:8080>.
 4. Create an account from the **Sign Up** link, or go directly to <http://localhost:8080/modules/auth/register.php>.
 
@@ -150,7 +149,7 @@ The stack includes:
 | Mailpit | <http://localhost:8025> | Local email inbox |
 | MySQL | `localhost:3307` | Database access from the host |
 
-The MySQL database is initialized from `sql/schema.sql` the first time the database volume is created. To recreate the database from the schema, remove the existing volume before starting the stack again:
+The MySQL database is initialized from `sql/schema.sql` the first time the database volume is created. The following command permanently deletes all accounts, habits, and reminder data; use it only when intentionally resetting a disposable development database:
 
 ```bash
 docker compose down -v
@@ -175,7 +174,7 @@ New users must verify their email before logging in. The verification email cont
 
 For local development, Docker sends email to Mailpit. After registering, open <http://localhost:8025> and open the verification message. The OTP verification page is available at <http://localhost:8080/modules/auth/verify-email.php>.
 
-For a non-Docker or production deployment, configure these environment variables in your server environment. When using Docker Compose, put them in a `.env` file next to `docker-compose.yml` so verification emails go to real inboxes instead of the local Mailpit inbox:
+For a non-Docker deployment, configure these environment variables in your server environment. To use SMTP with Docker Compose, set them in an ignored `.env` file:
 
 ```bash
 APP_URL=http://localhost:8080
@@ -201,8 +200,8 @@ The core Habit Track application is complete, including authentication, Gmail/SM
 1. Deploy the Docker application to a server with a public HTTPS domain.
 2. Set `APP_URL` to that public domain so verification links work for other users.
 3. Configure production SMTP credentials in the server environment or an ignored `.env` file.
-4. Replace the development MySQL and phpMyAdmin credentials before production use.
-5. Back up the database and test registration, OTP verification, login, password handling, and account recovery on the deployed system.
+4. Configure unique database credentials before production use.
+5. Back up the database and test registration, OTP verification, login, CSRF-protected updates, and reminders on the deployed system.
 
 ## Development
 
@@ -222,6 +221,10 @@ composer show
 
 # Run focused habit-goal calculations
 php tests/habit-goals.php
+
+# Run reminder scheduling and CSRF tests
+php tests/reminder-schedule.php
+php tests/csrf.php
 ```
 
 ## Development Roadmap

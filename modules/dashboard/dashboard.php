@@ -4,6 +4,7 @@ require __DIR__ . '/../../includes/auth.php';
 requireLogin();
 require __DIR__ . '/../../includes/functions.php';
 require __DIR__ . '/../../includes/db.php';
+require __DIR__ . '/../../includes/csrf.php';
 
 $userId = (int) $_SESSION['user_id'];
 $errors = [];
@@ -11,6 +12,8 @@ $failedHabitValue = null;
 $failedHabitId = null;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireValidCsrfToken();
+
     $action = $_POST['action'] ?? '';
 
     if ($action === 'toggle_done') {
@@ -459,7 +462,10 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
       <a href="../calendar/calendar.php" class="nav-item">Calendar</a>
       <a href="../settings/settings.php" class="nav-item">Settings</a>
       <div class="sidebar-footer">
-        <a href="../auth/logout.php" class="nav-item">Logout</a>
+        <form method="POST" action="../auth/logout.php" class="logout-form">
+          <?php echo csrfTokenInput(); ?>
+          <button type="submit" class="nav-item">Logout</button>
+        </form>
       </div>
     </div>
     <div class="main-content">
@@ -512,15 +518,16 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
                       : '');
                 ?>
                 <?php if ($h['today_value'] !== null && !$isDone): ?>
-                  <div class="habit-category">Target not met: <?php echo htmlspecialchars(formatMeasurementTarget($h['measurement_type'], (float) $h['today_value'], $h['today_unit'])); ?> / <?php echo htmlspecialchars(formatMeasurementBounds(
+                  <div class="habit-category">Target not met — today: <?php echo htmlspecialchars(formatMeasurementTarget($h['measurement_type'], (float) $h['today_value'], $h['today_unit'])); ?> (goal: <?php echo htmlspecialchars(formatMeasurementBounds(
                       $h['target_min_value'] !== null ? (float) $h['target_min_value'] : null,
                       $h['target_max_value'] !== null ? (float) $h['target_max_value'] : null,
                       $h['target_unit']
-                  )); ?></div>
+                  )); ?>)</div>
                 <?php elseif ($h['today_value'] !== null): ?>
                   <div class="habit-category">Recorded: <?php echo htmlspecialchars(formatMeasurementTarget($h['measurement_type'], (float) $h['today_value'], $h['today_unit'])); ?></div>
                 <?php endif; ?>
                 <form method="POST" action="dashboard.php">
+                  <?php echo csrfTokenInput(); ?>
                   <input type="hidden" name="action" value="log_value">
                   <input type="hidden" name="habit_id" value="<?php echo $h['habit_id']; ?>">
                   <?php if ($h['measurement_type'] === 'time_of_day'): ?>
@@ -540,6 +547,7 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
                 </form>
                 <?php if ($isDone || $h['today_value'] !== null): ?>
                   <form method="POST" action="dashboard.php">
+                    <?php echo csrfTokenInput(); ?>
                     <input type="hidden" name="action" value="toggle_done">
                     <input type="hidden" name="habit_id" value="<?php echo $h['habit_id']; ?>">
                     <button type="submit" class="btn-secondary">Undo check-in</button>
@@ -547,6 +555,7 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
                 <?php endif; ?>
               <?php else: ?>
                 <form method="POST" action="dashboard.php">
+                  <?php echo csrfTokenInput(); ?>
                   <input type="hidden" name="action" value="toggle_done">
                   <input type="hidden" name="habit_id" value="<?php echo $h['habit_id']; ?>">
                   <button type="submit" class="btn-primary<?php echo $isDone ? ' btn-done' : ''; ?>">
@@ -647,5 +656,6 @@ $leastConsistent = $habits ? $habits[count($habits) - 1] : null;
       <?php endif; ?>
     </div>
   </div>
+  <script src="/assets/js/reminder-notifications.js"></script>
 </body>
 </html>

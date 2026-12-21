@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once '../../includes/db.php';
+require_once '../../includes/csrf.php';
 require_once '../../includes/email_verification.php';
 global $conn;
 
@@ -9,22 +10,34 @@ $name = '';
 $email = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $name = trim($_POST['name'] ?? '');
-    $email = trim($_POST['email'] ?? '');
-    $password = $_POST['password'] ?? '';
-    $confirmPassword = $_POST['confirm_password'] ?? '';
+    requireValidCsrfToken();
+
+    $nameInput = $_POST['name'] ?? '';
+    $emailInput = $_POST['email'] ?? '';
+    $passwordInput = $_POST['password'] ?? '';
+    $confirmPasswordInput = $_POST['confirm_password'] ?? '';
+    $name = is_string($nameInput) ? trim($nameInput) : '';
+    $email = is_string($emailInput) ? trim($emailInput) : '';
+    $password = is_string($passwordInput) ? $passwordInput : '';
+    $confirmPassword = is_string($confirmPasswordInput) ? $confirmPasswordInput : '';
 
     // 1. Validate everything BEFORE any database write
     if ($name === '' || $email === '' || $password === '') {
         $errors[] = 'All fields are required.';
     }
-    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    if (empty($errors) && strlen($name) > 100) {
+        $errors[] = 'Name must be 100 bytes or fewer.';
+    }
+    if (empty($errors) && strlen($email) > 150) {
+        $errors[] = 'Email address must be 150 bytes or fewer.';
+    }
+    if (empty($errors) && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         $errors[] = 'Please enter a valid email address.';
     }
-    if (strlen($password) < 8) {
-        $errors[] = 'Password must be at least 8 characters.';
+    if (empty($errors) && (strlen($password) < 8 || strlen($password) > 72)) {
+        $errors[] = 'Password must be between 8 and 72 bytes.';
     }
-    if ($password !== $confirmPassword) {
+    if (empty($errors) && $password !== $confirmPassword) {
         $errors[] = 'Passwords do not match.';
     }
 
@@ -91,21 +104,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php endif; ?>
 
         <form method="POST" action="register.php" novalidate>
+            <?= csrfTokenInput() ?>
             <label for="name">Full name</label>
-            <input type="text" id="name" name="name" value="<?= htmlspecialchars($name) ?>" required>
+            <input type="text" id="name" name="name" value="<?= htmlspecialchars($name) ?>" maxlength="100" required>
 
             <label for="email">Email</label>
-            <input type="email" id="email" name="email" value="<?= htmlspecialchars($email) ?>" required>
+            <input type="email" id="email" name="email" value="<?= htmlspecialchars($email) ?>" maxlength="150" required>
 
             <label for="password">Password</label>
             <div class="password-field">
-                <input type="password" id="password" name="password" required minlength="8">
+                <input type="password" id="password" name="password" required minlength="8" maxlength="72">
                 <button type="button" class="toggle-password" data-target="password" aria-label="Show password">👁</button>
             </div>
 
             <label for="confirm_password">Confirm password</label>
             <div class="password-field">
-                <input type="password" id="confirm_password" name="confirm_password" required minlength="8">
+                <input type="password" id="confirm_password" name="confirm_password" required minlength="8" maxlength="72">
                 <button type="button" class="toggle-password" data-target="confirm_password" aria-label="Show password">👁</button>
             </div>
             <p id="match-feedback" class="match-feedback"></p>
@@ -118,7 +132,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.5.1/jquery.min.js" integrity="sha512-bLT0Qm9VnAYZDflyKcBaQ2gg0hSYNQrJ8RilYldYQ1FxQYoCLtUjuuRuZo+fjqhx/qtq/1itJ0C2ejDxltZVFg==" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery-validate/1.19.5/jquery.validate.js"></script>
-<script src="register-validation.js"></script>
+<script src="register.js"></script>
 <script src="auth.js"></script>
 </body>
 </html>

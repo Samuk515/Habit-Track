@@ -4,6 +4,7 @@ require __DIR__ . '/../../includes/auth.php';
 requireLogin();
 require __DIR__ . '/../../includes/functions.php';
 require __DIR__ . '/../../includes/db.php';
+require __DIR__ . '/../../includes/csrf.php';
 
 const MEASUREMENT_TYPES = ['boolean', 'count', 'duration', 'weight', 'distance', 'rating', 'percentage', 'steps', 'custom', 'money', 'time_of_day', 'score', 'volume', 'partial'];
 const NO_TARGET_TYPES = ['boolean', 'partial'];
@@ -42,6 +43,7 @@ $categories = mysqli_fetch_all($catResult, MYSQLI_ASSOC);
 mysqli_stmt_close($catStmt);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    requireValidCsrfToken();
 
     $action = $_POST['action'] ?? '';
 
@@ -361,7 +363,10 @@ $habitsForJs = array_map(function ($h) {
       <a href="../calendar/calendar.php" class="nav-item">Calendar</a>
       <a href="../settings/settings.php" class="nav-item">Settings</a>
       <div class="sidebar-footer">
-        <a href="../auth/logout.php" class="nav-item">Logout</a>
+        <form method="POST" action="../auth/logout.php" class="logout-form">
+          <?php echo csrfTokenInput(); ?>
+          <button type="submit" class="nav-item">Logout</button>
+        </form>
       </div>
     </div>
     <div class="main-content">
@@ -387,6 +392,7 @@ $habitsForJs = array_map(function ($h) {
       <?php else: ?>
         <div class="auth-card habit-form-card">
           <form method="POST" action="habits.php">
+            <?php echo csrfTokenInput(); ?>
             <input type="hidden" name="action" value="add">
 
             <div class="field"><input type="text" name="habit_name" placeholder="Habit name" required></div>
@@ -471,6 +477,7 @@ $habitsForJs = array_map(function ($h) {
                     <a href="../bad-habit-progress/bad-habit-progress.php?habit_id=<?php echo $h['habit_id']; ?>" class="link-coral">Log progress</a>
                   <?php endif; ?>
                   <form method="POST" action="habits.php" style="display:inline;">
+                    <?php echo csrfTokenInput(); ?>
                     <input type="hidden" name="action" value="delete">
                     <input type="hidden" name="habit_id" value="<?php echo $h['habit_id']; ?>">
                     <?php
@@ -491,6 +498,7 @@ $habitsForJs = array_map(function ($h) {
            table entirely so DataTables never has to reason about it. -->
       <div id="edit-habit-dialog" title="Edit Habit" style="display:none;">
         <form method="POST" action="habits.php" id="edit-habit-form">
+          <?php echo csrfTokenInput(); ?>
           <input type="hidden" name="action" value="update">
           <input type="hidden" name="habit_id" id="edit-habit-id">
 
@@ -551,5 +559,6 @@ $habitsForJs = array_map(function ($h) {
   <script src="/assets/js/confirm-delete.js"></script>
   <script src="habits.js"></script>
   <script src="habits-datatable.js"></script>
+  <script src="/assets/js/reminder-notifications.js"></script>
 </body>
 </html>

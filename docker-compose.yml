@@ -1,9 +1,8 @@
-version: "3.8"
-
 services:
   web:
     build: .
     container_name: habittrack_web
+    command: apache2-foreground
     ports:
       - "8080:80"
     environment:
@@ -23,7 +22,8 @@ services:
       - ./:/var/www/html
       - /var/www/html/vendor
     depends_on:
-      - db
+      db:
+        condition: service_healthy
 
   db:
     image: mysql:8.0
@@ -37,6 +37,12 @@ services:
     volumes:
       - db_data:/var/lib/mysql
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
 
   phpmyadmin:
     image: phpmyadmin/phpmyadmin

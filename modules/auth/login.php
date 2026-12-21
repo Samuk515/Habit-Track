@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once '../../includes/auth.php';
+require_once '../../includes/csrf.php';
 require_once '../../includes/db.php';
 global $conn;
 
@@ -13,8 +14,12 @@ if (isLoggedIn()) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $email = trim($_POST['email'] ?? '');
-    $password = $_POST['password'] ?? '';
+    requireValidCsrfToken();
+
+    $emailInput = $_POST['email'] ?? '';
+    $passwordInput = $_POST['password'] ?? '';
+    $email = is_string($emailInput) ? trim($emailInput) : '';
+    $password = is_string($passwordInput) ? $passwordInput : '';
 
     if ($email === '' || $password === '') {
         $errors[] = 'Please enter your email and password.';
@@ -65,7 +70,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="auth-success">
             Account created. Please check your email, then <a href="verify-email.php">enter the six-digit verification code</a> before logging in.
             <?php if (($_GET['verification_sent'] ?? '') === '0'): ?>
-            We could not send the email automatically; check the server logs for the verification link.
+            Email delivery failed. <a href="resend-verification.php">Request another verification email</a>.
             <?php endif; ?>
         </div>
         <?php endif; ?>
@@ -93,6 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php endif; ?>
 
         <form method="POST" action="login.php" novalidate>
+            <?= csrfTokenInput() ?>
             <label for="email">Email</label>
             <input type="email" id="email" name="email" value="<?= htmlspecialchars($email) ?>" required>
 
@@ -112,7 +118,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.5.1/jquery.min.js" integrity="sha512-bLT0Qm9VnAYZDflyKcBaQ2gg0hSYNQrJ8RilYldYQ1FxQYoCLtUjuuRuZo+fjqhx/qtq/1itJ0C2ejDxltZVFg==" crossorigin="anonymous"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery-validate/1.19.5/jquery.validate.js"></script>
-<script src="login-validation.js"></script>
+<script src="login.js"></script>
 <script src="auth.js"></script>
 </body>
 </html>
